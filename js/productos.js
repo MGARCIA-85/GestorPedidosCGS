@@ -137,7 +137,7 @@ ${dh}
 <div>
 <div style="font-weight:700;font-size:14px;color:${p.inactive?'#94a3b8':(p.color||'#f1f5f9')}">${p.name}${p.inactive?' <span style="font-size:10px;background:#2a1f00;color:#f59e0b;border-radius:4px;padding:1px 7px;font-weight:700">🔒 BLOQUEADO</span>':''}</div>
 ${p.family ? `<span style="font-size:10px;background:#1e3a5f;color:#93c5fd;border-radius:4px;padding:1px 7px;margin-right:4px">${p.family}</span>` : ''}
-${p.presentation ? `<span class="tag" style="display:inline-block;margin:2px 0">${p.presentation}</span>` : ''}
+${p.presentation ? `<span class="tag" style="display:inline-block;margin:2px 0">${p.presentation}</span>` : (Number(p.weightKg) > 0 ? `<span class="tag" style="display:inline-block;margin:2px 0">${Number(p.weightKg)} kg</span>` : '')}
 ${(p.specs && p.specs.filter(s=>s.active).length > 1) ? `<span style="font-size:10px;background:#1e2333;color:#a78bfa;border-radius:4px;padding:1px 7px;margin-left:4px">⚖️ ${p.specs.filter(s=>s.active).length} especificaciones</span>` : ''}
 <div style="font-size:12px;color:#64748b">Precio: <span style="color:#f59e0b;font-weight:800">${Q(p.basePrice)}</span>/${ul}</div>
 ${convLine}
@@ -210,7 +210,7 @@ function renderProdSpecsRows(id) {
     const defaultUnitSize = i>0 ? (specs[i-1].unitSize ?? 1) : (p.unitSize||1);
     return `
     <div style="display:flex;gap:6px;align-items:center;background:#161929;border:1px solid #2a3050;border-radius:8px;padding:8px;margin-bottom:6px;flex-wrap:wrap">
-      <input class="inp spec-label-${id}" data-i="${i}" placeholder="Especificación" value="${(s.label||'').replace(/"/g,'&quot;')}" style="flex:2;min-width:110px;margin:0"/>
+      <input class="inp spec-label-${id}" data-i="${i}" placeholder="Especificación (puede ir vacía)" value="${(s.label||'').replace(/"/g,'&quot;')}" style="flex:2;min-width:110px;margin:0"/>
       <input class="inp spec-weight-${id}" data-i="${i}" type="number" step="0.001" min="0" placeholder="Peso kg" value="${s.weightKg??''}" style="flex:1;min-width:75px;margin:0"/>
       <input class="inp spec-unitsize-${id}" data-i="${i}" type="number" step="0.001" min="0.001" placeholder="Unidades" value="${s.unitSize??defaultUnitSize}" title="Unidades por especificación (puede ser distinto para cada una)" style="flex:1;min-width:80px;margin:0"/>
       <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:${s.active?'#4ade80':'#64748b'};white-space:nowrap">
@@ -261,8 +261,17 @@ p.unitLabel    = document.getElementById('epul-'+id).value.trim() || 'unidad';
 p.basePrice    = Number(document.getElementById('eppr-'+id).value);
 p.facturaPorKilo = document.getElementById('epfacturakilo-'+id)?.checked || false;
 syncProdSpecsFromDOM(id);
-const specsIn = (window._editingSpecs[id]||[]).filter(s => (s.label||'').trim());
-if (!specsIn.length) { toast('Agrega al menos una especificación con nombre','#ef4444'); return; }
+// La especificación puede quedar vacía (productos únicos donde solo importa el peso).
+// Si hay varias, se descartan las filas totalmente vacías y cada una necesita nombre para poder elegirla.
+let specsIn = (window._editingSpecs[id]||[]).slice();
+if (specsIn.length > 1) {
+  const conDatos = specsIn.filter(s => (s.label||'').trim() || (s.weightKg != null && s.weightKg !== ''));
+  specsIn = conDatos.length ? conDatos : specsIn.slice(0, 1);
+}
+if (!specsIn.length) specsIn = [{ id:1, label:'', weightKg:null, unitSize:p.unitSize||1, active:true }];
+if (specsIn.length > 1 && specsIn.some(s => !(s.label||'').trim())) {
+  toast('Cuando hay varias especificaciones, cada una necesita nombre','#ef4444'); return;
+}
 p.specs = specsIn.map(s => ({ id:s.id, label:(s.label||'').trim(), weightKg: s.weightKg!=null&&s.weightKg!==''?Number(s.weightKg):null, unitSize: s.unitSize!=null&&s.unitSize!==''?Number(s.unitSize):(p.unitSize||1), active: !!s.active }));
 if (!p.specs.some(s=>s.active)) p.specs[0].active = true; // no dejar el producto sin ninguna especificación seleccionable
 syncProductPrimarySpec(p);

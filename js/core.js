@@ -710,6 +710,15 @@ function itemSpecLabel(it, p) {
   return spec ? (spec.label || '') : '';
 }
 
+// ── Redondeo a 2 decimales para SAP, a prueba del "ruido" de la computadora.
+// Las computadoras guardan los decimales en binario: 35 ÷ 1.12 da
+// 31.249999999999996 en vez de 31.25, y al cortar los decimales quedaba
+// 31.24 (se perdía un centavo). Primero se limpia ese ruido y luego se
+// corta (truncar) o se redondea.
+function sapClean(n) { return Math.round(Number(n) * 1e9) / 1e9; }
+function sapFloor2(n) { return Math.floor(sapClean(n) * 100 + 1e-6) / 100; }
+function sapRound2(n) { return Math.round(sapClean(n) * 100 + 1e-6) / 100; }
+
 // ── Cálculo de UNA línea para SAP (compartido por la vista del pedido y
 // por getSapCalcForOrder). Devuelve cantidad SAP (kilos si el producto se
 // factura por kilo, si no su unidad normal) y precio sin IVA redondeado
@@ -1030,7 +1039,7 @@ function notasBlockText(cmts) {
 function getSapCalcForOrder(o) {
   if (!o || !o.sapMode) return null;
   const roundMode = o.sapRoundMode || 'floor';
-  const roundFn = (n) => roundMode === 'round' ? Math.round(n*100)/100 : Math.floor(n*100)/100;
+  const roundFn = (n) => roundMode === 'round' ? sapRound2(n) : sapFloor2(n);
 
   const calcLine = (p, qty, priceWithIva, weightKgPerQty, unitSizePerQty) =>
     sapCalcLine(p, qty, priceWithIva, weightKgPerQty, unitSizePerQty, roundFn);
@@ -1109,8 +1118,8 @@ function openSalesforceModal(oid) {
 }
 
 function _sfFmtPrice(n, mode) {
-  if (mode === 'floor') return (Math.floor(n*100)/100).toFixed(2);
-  if (mode === 'round') return (Math.round(n*100)/100).toFixed(2);
+  if (mode === 'floor') return sapFloor2(n).toFixed(2);
+  if (mode === 'round') return sapRound2(n).toFixed(2);
   // Sin redondeo: precisión completa, pero limpiando el ruido de punto
   // flotante propio de cómo las computadoras guardan decimales en binario
   // (ej. 1.31×18 puede dar 23.580000000000002 en vez de 23.58 exacto).

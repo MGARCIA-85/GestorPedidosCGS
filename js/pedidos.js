@@ -839,7 +839,7 @@ function renderSapCalc() {
   if (!panel || !window._sapCalcOpen) return;
   const cid = Number(document.getElementById('ord-cli').value);
   const roundMode = window._sapRoundMode || 'floor';
-  const roundFn = (n) => roundMode === 'round' ? Math.round(n*100)/100 : Math.floor(n*100)/100;
+  const roundFn = (n) => roundMode === 'round' ? sapRound2(n) : sapFloor2(n);
 
   const calcLine = (p, qty, priceWithIva, weightKgPerQty, unitSizePerQty) =>
     sapCalcLine(p, qty, priceWithIva, weightKgPerQty, unitSizePerQty, roundFn);
