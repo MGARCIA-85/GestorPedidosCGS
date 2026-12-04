@@ -694,7 +694,7 @@ ${(()=>{
       </div>`;
 })()}
 <button class="bp2" onclick="editCliPrices(${c.id})">✏️ Editar precios de este cliente</button>
-<button class="bg" style="margin-top:6px;width:100%;font-size:12px" onclick="showPriceListDoc(${c.id})">📄 Generar listado de precios</button>
+<button class="bg" style="margin-top:6px;width:100%;font-size:12px" onclick="askPriceListMode(${c.id})">📄 Generar listado de precios</button>
 <button style="margin-top:6px;width:100%;font-size:12px;padding:9px;background:#1e3a5f;color:#93c5fd;border:1px solid #3b82f6;border-radius:8px;font-weight:700;cursor:pointer" onclick="openSalesforcePriceList(${c.id})">☁️ Precios Salesforce</button>
 </div>
 </div>
@@ -2299,7 +2299,25 @@ save(); toast('💲 Precios guardados'); renderClients();
 }
 
 
-function showPriceListDoc(cid) {
+// Pregunta qué tipo de listado generar: normal o Precios SAP
+function askPriceListMode(cid) {
+  const old = document.getElementById('pl-mode-overlay'); if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'pl-mode-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;background:#000a;z-index:9998;display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = e => { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = `<div style="background:#1a1d2e;border:1px solid #334155;border-radius:14px;padding:18px;width:100%;max-width:340px">
+    <div style="font-weight:800;font-size:15px;color:#f1f5f9;margin-bottom:12px;text-align:center">📄 Generar listado de precios</div>
+    <button class="bg" style="width:100%;font-size:13px;padding:11px;margin-bottom:8px" onclick="document.getElementById('pl-mode-overlay').remove();showPriceListDoc(${cid})">💲 Cotizar normal</button>
+    <button style="width:100%;font-size:13px;padding:11px;margin-bottom:8px;background:#1e3a5f;color:#93c5fd;border:1px solid #3b82f6;border-radius:8px;font-weight:700;cursor:pointer" onclick="document.getElementById('pl-mode-overlay').remove();showPriceListDoc(${cid},'sap')">☁️ Precios SAP</button>
+    <button style="width:100%;font-size:12px;padding:9px;background:transparent;color:#94a3b8;border:1px solid #334155;border-radius:8px;cursor:pointer" onclick="document.getElementById('pl-mode-overlay').remove()">Cancelar</button>
+  </div>`;
+  document.body.appendChild(ov);
+}
+
+function showPriceListDoc(cid, mode) {
+  const isSap = mode === 'sap';
+  let sapTrunc = true;
   const c  = S.clients.find(x => x.id === cid);
   if (!c) return;
   const cp = S.cp[cid] || S.cp[String(cid)] || {};
@@ -2329,12 +2347,21 @@ function showPriceListDoc(cid) {
       return { name: p.name, presentation: p.presentation||'', pr, ul };
     });
 
-  const rows = prods.map(p =>
+  // Precio SAP: quita IVA, trunca/redondea a 2 decimales, vuelve a sumar IVA; 2 decimales si es exacto, si no 4
+  const sapPriceTxt = pr => {
+    const base = sapTrunc ? sapFloor2(Number(pr) / 1.12) : sapRound2(Number(pr) / 1.12);
+    const fin = sapClean(base * 1.12);
+    const exact2 = Math.abs(fin * 100 - Math.round(fin * 100)) < 1e-6;
+    return 'Q' + (exact2 ? fin.toFixed(2) : fin.toFixed(4));
+  };
+  const priceTxt = pr => isSap ? sapPriceTxt(pr) : Qf(pr);
+  const buildRows = () => prods.map(p =>
     `<tr>
       <td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#1e293b">${p.name}</td>
-      <td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;text-align:right;color:#1e293b">${Qf(p.pr)}<span style="font-size:10px;color:#64748b">/${p.ul}</span></td>
+      <td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;text-align:right;color:#1e293b">${priceTxt(p.pr)}<span style="font-size:10px;color:#64748b">/${p.ul}</span></td>
     </tr>`
   ).join('');
+  const rows = buildRows();
 
   const logoHtml = biz.logoData
     ? `<img src="${biz.logoData}" style="height:48px;object-fit:contain"/>`
@@ -2342,12 +2369,12 @@ function showPriceListDoc(cid) {
 
   // Armar mensaje WhatsApp aquí (en la ventana principal, sin bloqueos)
   function buildWAMsg(footerTxt) {
-    let msg = '*Listado de precios*\n';
+    let msg = isSap ? '*Listado de precios SAP*\n' : '*Listado de precios*\n';
     msg += '*Cliente:* ' + c.name + '\n';
     msg += '*Fecha:* ' + today + '\n\n';
     prods.forEach(p => {
       msg += '- *' + p.name + '*\n';
-      msg += 'Precio ' + Qf(p.pr) + '/' + p.ul + '\n';
+      msg += 'Precio ' + priceTxt(p.pr) + '/' + p.ul + '\n';
     });
     if (footerTxt) msg += '\n' + footerTxt;
     return msg;
@@ -2371,12 +2398,13 @@ function showPriceListDoc(cid) {
           <div><div style="font-weight:800;font-size:14px">${biz.name||'GTM - CALDIC'}</div>${biz.phone?`<div style="font-size:11px;color:#94a3b8">📞 ${biz.phone}</div>`:''}</div>
         </div>
         <div style="text-align:right">
-          <div style="font-size:16px;font-weight:800;color:#00c97a">LISTA DE PRECIOS</div>
+          <div style="font-size:16px;font-weight:800;color:#00c97a">${isSap ? 'PRECIOS SAP' : 'LISTA DE PRECIOS'}</div>
           <div style="font-size:11px;color:#94a3b8">Cliente: <strong style="color:#60a5fa">${c.name}</strong></div>
           <div style="font-size:11px;color:#94a3b8">Fecha: ${today}</div>
         </div>
       </div>
       <!-- Body -->
+      ${isSap ? `<div style="padding:12px 20px 0"><label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#1e293b;font-weight:700;cursor:pointer"><input type="checkbox" id="pl-sap-trunc-${cid}" checked style="width:18px;height:18px"> Truncar precio (si lo desmarcas: redondeo normal)</label></div>` : ''}
       <div style="padding:20px" id="price-list-printable-${cid}">
         <div style="background:#fff;border-radius:10px;padding:12px 16px;margin-bottom:14px;border:1px solid #e2e8f0">
           <div style="font-weight:700;font-size:14px;color:#1e3a8a">👤 ${c.name}</div>
@@ -2387,7 +2415,7 @@ function showPriceListDoc(cid) {
           <thead style="background:#0d0f18;color:#f1f5f9">
             <tr><th style="padding:8px 10px;font-size:12px;text-align:left">Producto</th><th style="padding:8px 10px;font-size:12px;text-align:right">Precio</th></tr>
           </thead>
-          <tbody>${rows}</tbody>
+          <tbody id="pl-tbody-${cid}">${rows}</tbody>
         </table>
         <div id="footer-display-${cid}" style="font-size:12px;color:#475569;margin-top:12px;white-space:pre-line">${savedFooter}</div>
       </div>
@@ -2404,6 +2432,13 @@ function showPriceListDoc(cid) {
     </div>`;
 
   document.body.appendChild(modal);
+
+  if (isSap) {
+    document.getElementById('pl-sap-trunc-' + cid).onchange = e => {
+      sapTrunc = e.target.checked;
+      document.getElementById('pl-tbody-' + cid).innerHTML = buildRows();
+    };
+  }
 
   // El texto personalizado se recuerda solo (para la próxima vez) y se muestra en el documento
   const rememberFooter = id => {
