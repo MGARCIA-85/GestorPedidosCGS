@@ -1080,6 +1080,7 @@ function openSalesforceModal(oid) {
   const o = S.orders.find(x=>x.id===oid);
   if (!o) return;
   window._sfOrderId = oid;
+  window._sfPriceCid = null;
   if (!window._sfRoundMode) window._sfRoundMode = 'none'; // 'none' | 'floor' | 'round'
   const overlay = document.createElement('div');
   overlay.id = 'sf-modal-overlay';
@@ -1117,6 +1118,46 @@ function openSalesforceModal(oid) {
   renderSfTable();
 }
 
+// ── Salesforce desde la lista de precios de un cliente ──
+// Misma ventana y mismo cálculo que en los pedidos, pero sin cantidades ni
+// cotización: es el precio por kilo sin IVA de cada producto de la lista
+// (una fila por cada especificación activa que tenga peso).
+function openSalesforcePriceList(cid) {
+  const c = S.clients.find(x=>Number(x.id)===Number(cid));
+  if (!c) return;
+  window._sfOrderId = null;
+  window._sfPriceCid = Number(cid);
+  if (!window._sfRoundMode) window._sfRoundMode = 'none';
+  const old = document.getElementById('sf-modal-overlay'); if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'sf-modal-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;overflow-y:auto';
+  overlay.innerHTML = `<div style="background:#1e2236;border:1px solid #2a3050;border-radius:14px;padding:16px;max-width:420px;width:100%;max-height:90vh;overflow-y:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+      <div style="font-size:15px;font-weight:800;color:#f1f5f9">☁️ Precios Salesforce</div>
+      <button onclick="document.getElementById('sf-modal-overlay').remove()" style="background:#2a3050;border:none;border-radius:6px;color:#94a3b8;width:28px;height:28px;font-size:16px;cursor:pointer">✕</button>
+    </div>
+    <div style="font-size:12px;color:#94a3b8;margin-bottom:14px">${String(c.name||'').replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>
+    <div style="font-size:11px;color:#64748b;margin-bottom:6px">Precio por kilo sin IVA:</div>
+    <div style="display:flex;background:#161929;border:1px solid #2a3050;border-radius:8px;overflow:hidden;margin-bottom:14px" id="sf-round-tabs">
+      ${['none','floor','round'].map(m => `<button data-mode="${m}" onclick="setSfRoundMode('${m}')" style="flex:1;padding:9px 4px;border:none;font-size:11px;font-weight:700;cursor:pointer;background:${window._sfRoundMode===m?'#3b82f6':'transparent'};color:${window._sfRoundMode===m?'#fff':'#94a3b8'}">${m==='none'?'Sin redondeo':m==='floor'?'Truncar':'Redondeo normal'}</button>`).join('')}
+    </div>
+    <div style="overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:11px">
+        <thead><tr style="border-bottom:1px solid #2a3050">
+          <th style="text-align:left;padding:6px 4px;color:#64748b">Producto</th>
+          <th style="text-align:right;padding:6px 4px;color:#64748b">Precio Unidad</th>
+          <th style="text-align:right;padding:6px 4px;color:#64748b">Precio kilo sin IVA</th>
+        </tr></thead>
+        <tbody id="sf-table-body"></tbody>
+      </table>
+    </div>
+    <div style="font-size:10px;color:#64748b;margin-top:8px">Toca un valor de "Precio kilo sin IVA" para copiarlo.</div>
+  </div>`;
+  document.body.appendChild(overlay);
+  renderSfTable();
+}
+
 function _sfFmtPrice(n, mode) {
   if (mode === 'floor') return sapFloor2(n).toFixed(2);
   if (mode === 'round') return sapRound2(n).toFixed(2);
@@ -1133,9 +1174,38 @@ function _sfFmtKilos(n) {
 function renderSfTable() {
   const tbody = document.getElementById('sf-table-body');
   if (!tbody) return;
+  const mode = window._sfRoundMode || 'none';
+  // Desde la lista de precios de un cliente (sin cantidades ni cotización)
+  if (window._sfPriceCid != null) {
+    const cid = window._sfPriceCid;
+    const cp = S.cp[cid] || S.cp[String(cid)] || {};
+    const visible = cp._visible && cp._visible.length ? cp._visible : null;
+    const esc = t => String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    const out = [];
+    S.products.forEach(p => {
+      if (visible && !visible.includes(p.id) && !visible.includes(String(p.id))) return;
+      ensureProductSpecs(p);
+      let specs = p.specs.filter(sp => sp.active);
+      if (!specs.length) specs = p.specs.slice(0, 1);
+      const price = cliPrice(cid, p.id, p.basePrice||0);
+      specs.forEach(sp => {
+        const w = Number(sp.weightKg != null ? sp.weightKg : p.weightKg) || 0;
+        if (!w) return;   // sin peso no hay precio por kilo
+        const unitSize = sp.unitSize != null ? Number(sp.unitSize) : (Number(p.unitSize) || 1);
+        const priceKiloNoIva = (price * unitSize / w) / 1.12;
+        const pStr = _sfFmtPrice(priceKiloNoIva, mode);
+        out.push(`<tr style="border-bottom:1px solid #1e2640">
+          <td style="padding:6px 4px;color:#f1f5f9">${esc(p.name)}${sp.label?`<div style="margin-top:2px"><span style="font-size:9px;color:#94a3b8;background:#1e2333;border:1px solid #334155;border-radius:4px;padding:1px 6px">${esc(sp.label)}</span></div>`:''}</td>
+          <td style="padding:6px 4px;text-align:right;color:#94a3b8;white-space:nowrap">${Q(price)}/${esc(p.unitLabel||'unidad')}</td>
+          <td onclick="copySfValue('${pStr}')" style="padding:6px 4px;text-align:right;color:#f1f5f9;cursor:pointer" title="Toca para copiar">${pStr}</td>
+        </tr>`);
+      });
+    });
+    tbody.innerHTML = out.join('') || '<tr><td colspan="3" style="padding:10px;color:#64748b;text-align:center">Sin productos con peso definido.</td></tr>';
+    return;
+  }
   const o = S.orders.find(x=>x.id===window._sfOrderId);
   if (!o) return;
-  const mode = window._sfRoundMode || 'none';
   const rows = (o.items||[]).map(it => {
     const p = S.products.find(x=>x.id===Number(it.productId));
     if (!p) return null;

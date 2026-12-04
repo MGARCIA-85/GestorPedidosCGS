@@ -695,6 +695,7 @@ ${(()=>{
 })()}
 <button class="bp2" onclick="editCliPrices(${c.id})">✏️ Editar precios de este cliente</button>
 <button class="bg" style="margin-top:6px;width:100%;font-size:12px" onclick="showPriceListDoc(${c.id})">📄 Generar listado de precios</button>
+<button style="margin-top:6px;width:100%;font-size:12px;padding:9px;background:#1e3a5f;color:#93c5fd;border:1px solid #3b82f6;border-radius:8px;font-weight:700;cursor:pointer" onclick="openSalesforcePriceList(${c.id})">☁️ Precios Salesforce</button>
 </div>
 </div>
 ${(()=>{
