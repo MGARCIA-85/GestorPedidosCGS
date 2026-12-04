@@ -2355,10 +2355,13 @@ function showPriceListDoc(cid, mode) {
     return 'Q' + (exact2 ? fin.toFixed(2) : fin.toFixed(4));
   };
   const priceTxt = pr => isSap ? sapPriceTxt(pr) : Qf(pr);
+  // Para que el punto decimal quede alineado: a los de 2 decimales se les agrega espacio invisible del ancho de 2 dígitos
+  const priceHtml = pr => { const t = priceTxt(pr); return /\.\d{2}$/.test(t) ? t + '<span style="visibility:hidden">00</span>' : t; };
   const buildRows = () => prods.map(p =>
     `<tr>
       <td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#1e293b">${p.name}</td>
-      <td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;text-align:right;color:#1e293b">${priceTxt(p.pr)}<span style="font-size:10px;color:#64748b">/${p.ul}</span></td>
+      <td style="padding:7px 4px 7px 10px;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;text-align:right;color:#1e293b;white-space:nowrap;font-variant-numeric:tabular-nums">${priceHtml(p.pr)}</td>
+      <td style="padding:7px 10px 7px 2px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:600;text-align:left;color:#64748b;white-space:nowrap">/${p.ul}</td>
     </tr>`
   ).join('');
   const rows = buildRows();
@@ -2413,7 +2416,7 @@ function showPriceListDoc(cid, mode) {
         </div>
         <table style="width:100%;border-collapse:collapse;background:#fff;border-radius:10px;overflow:hidden">
           <thead style="background:#0d0f18;color:#f1f5f9">
-            <tr><th style="padding:8px 10px;font-size:12px;text-align:left">Producto</th><th style="padding:8px 10px;font-size:12px;text-align:right">Precio</th></tr>
+            <tr><th style="padding:8px 10px;font-size:12px;text-align:left">Producto</th><th style="padding:8px 4px 8px 10px;font-size:12px;text-align:right">Precio</th><th style="padding:8px 10px 8px 2px;font-size:12px;text-align:left">Unidad</th></tr>
           </thead>
           <tbody id="pl-tbody-${cid}">${rows}</tbody>
         </table>
@@ -2477,9 +2480,7 @@ function showPriceListDoc(cid, mode) {
         body{font-family:Arial,sans-serif;margin:20px;color:#1e293b}
         table{width:100%;border-collapse:collapse}
         th{background:#0d0f18;color:#fff;padding:8px 10px;font-size:12px;text-align:left}
-        th:last-child{text-align:right}
         td{padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:13px}
-        td:last-child{font-weight:700;text-align:right}
       </style></head><body>
       ${printContent}
       <script>window.onload=function(){window.print()}<\/script>
