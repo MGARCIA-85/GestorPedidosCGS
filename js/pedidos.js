@@ -354,7 +354,7 @@ function renderOrdBonusRows() {
     </div>`;
     return `<div style="background:#0d0f18;padding:6px;border-radius:7px;margin-bottom:5px">
       <div style="display:grid;grid-template-columns:1fr 45px 65px 28px;gap:4px;align-items:center;margin-bottom:4px">
-        <select onchange="ordBonusLines[${i}].productId=Number(this.value);ordBonusLines[${i}].specId=null;window._bonusConfirmed=true;renderOrdBonusRows();refreshTotal(Number(document.getElementById('ord-cli').value))" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;min-width:0">${pOpts}</select>
+        <select onchange="ordBonusLines[${i}].productId=Number(this.value);ordBonusLines[${i}].specId=null;ordBonusLines[${i}].price=cliPrice(Number(document.getElementById('ord-cli').value),Number(this.value),(S.products.find(x=>x.id===Number(this.value))||{}).basePrice||0);window._bonusConfirmed=true;renderOrdBonusRows();refreshTotal(Number(document.getElementById('ord-cli').value))" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;min-width:0">${pOpts}</select>
         <input type="number" value="${bl.qty||1}" min="1" onchange="ordBonusLines[${i}].qty=Number(this.value);window._bonusConfirmed=true;renderOrdBonusRows();refreshTotal(Number(document.getElementById('ord-cli').value))" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
         <input type="number" value="${bl.price||0}" min="0" step="0.01" onchange="ordBonusLines[${i}].price=Number(this.value);window._bonusConfirmed=true;renderOrdBonusRows();refreshTotal(Number(document.getElementById('ord-cli').value))" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
         <button onclick="ordBonusLines.splice(${i},1);window._bonusConfirmed=true;renderOrdBonusRows();refreshTotal(Number(document.getElementById('ord-cli').value))" style="background:#ef444420;border:1px solid #ef4444;border-radius:5px;color:#ef4444;padding:2px 4px;font-size:11px;cursor:pointer">✕</button>
@@ -379,7 +379,7 @@ function addOrdBonusRow() {
   if (ordBonusLines.length > 0) {
     const last = ordBonusLines[ordBonusLines.length - 1];
     pid = last.productId;
-    pr  = last.price != null ? last.price : cliPrice(cid, pid, (S.products.find(p=>p.id===pid)||{}).basePrice||0);
+    pr  = cliPrice(cid, pid, (S.products.find(p=>p.id===pid)||{}).basePrice||0);   // siempre el precio de lista del cliente
   } else {
     // Sin bonificación previa — usar primer producto disponible
     const cp = S.cp[cid] || S.cp[String(cid)] || {};
