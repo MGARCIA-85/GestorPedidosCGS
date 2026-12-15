@@ -435,7 +435,8 @@ function orderTotalWithIva(o, sapCalc) {
 // versión compartida por los 4 lugares que lo usan: seleccionados en
 // Pedidos generales, seleccionados en Rutas, seleccionados en la ficha
 // del cliente, y el resumen por mes de la ficha del cliente.
-function ordersSummaryHtml(orders) {
+function ordersSummaryHtml(orders, opt) {
+  opt = opt || {};
   let totalMoney = 0, totalKilos = 0;
   const prodTotals = {};
   (orders || []).forEach(o => {
@@ -443,16 +444,16 @@ function ordersSummaryHtml(orders) {
     (o.items || []).forEach(it => {
       const p = S.products.find(x => x.id === (it.productId || Number(it.pid)));
       if (!p) return;
-      const key = it.productId || it.pid;
-      if (!prodTotals[key]) prodTotals[key] = { name: p.name, qty: 0, kilos: 0 };
-      prodTotals[key].qty += Number(it.qty);
       const spec = historicalSpec(it, p);
       const w = it.specWeightKg != null ? it.specWeightKg : (spec ? spec.weightKg : p.weightKg);
-      if (w) {
-        const lineKilos = Number(it.qty) * Number(w);
-        prodTotals[key].kilos += lineKilos;
-        totalKilos += lineKilos;
-      }
+      const lineKilos = w ? Number(it.qty) * Number(w) : 0;
+      totalKilos += lineKilos;
+      // opt.lineFilter (Reportes): en la lista por producto solo se cuentan las líneas que cumplen el filtro
+      if (opt.lineFilter && !opt.lineFilter(it, it.productId || Number(it.pid))) return;
+      const key = (it.productId || it.pid) + (opt.bySpec ? ':' + (it.specId != null ? it.specId : (spec ? spec.id : '')) : '');
+      if (!prodTotals[key]) prodTotals[key] = { name: p.name + (opt.bySpec && spec && spec.label ? ' · ' + spec.label : ''), qty: 0, kilos: 0 };
+      prodTotals[key].qty += Number(it.qty);
+      prodTotals[key].kilos += lineKilos;
     });
   });
   const totalsLine = `<div style="color:#f59e0b;font-weight:700;font-size:11px;margin-bottom:5px">• Total: ${Q(totalMoney)} &nbsp;&nbsp;&nbsp; • Total: ${_sfFmtKilos(totalKilos)} Kg</div>`;

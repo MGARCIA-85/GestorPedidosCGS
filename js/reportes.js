@@ -255,9 +255,8 @@ function rpRenderResults() {
   sum.innerHTML = `<div style="background:#0d1a2e;border:1px solid #3b82f6;border-radius:10px;padding:10px 12px;margin-bottom:10px">
     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:12px;color:#93c5fd">
       <span>Pedidos: <strong style="color:#f1f5f9">${list.length}</strong> <span style="color:#64748b">(${list.length - nRoute} generales · ${nRoute} de ruta)</span></span>
-      <span>Total: <strong style="color:#f1f5f9">${Q(tot)}</strong></span>
-      <span>Peso: <strong style="color:#f1f5f9">${kg.toLocaleString('es-GT', { maximumFractionDigits: 2 })} kg</strong></span>
     </div>
+    <div style="margin-top:6px;border-top:1px solid #1e3a5f;padding-top:6px">${ordersSummaryHtml(list, { lineFilter: (RP.prodIds.length || RP.specKeys.length) ? rpLineMatches : null, bySpec: RP.specKeys.length > 0 })}</div>
     <button onclick="rpGenerateReport()" ${list.length ? '' : 'disabled'} style="width:100%;margin-top:8px;padding:10px;background:${list.length ? '#10b981' : '#334155'};color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:800;cursor:pointer">📄 Generar informe (${list.length})</button>
   </div>`;
   if (!list.length) { res.innerHTML = '<div style="text-align:center;color:#64748b;padding:30px">Sin pedidos con estos filtros.</div>'; return; }
