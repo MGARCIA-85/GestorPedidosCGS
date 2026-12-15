@@ -8,7 +8,7 @@ var RP = window.RP = window.RP || {
   origin: 'all',                                       // all | general | route
   statuses: ['Concluido'],                             // por defecto solo Concluido
   from: '', to: '',
-  includeBonus: true, bonusFiltered: false,
+  includeBonus: true,
   built: false
 };
 
@@ -18,6 +18,7 @@ function rpEsc(t) { return String(t == null ? '' : t).replace(/&/g,'&amp;').repl
 function rpLineSpecId(line, p) {
   if (line.specId != null) return Number(line.specId);
   if (p && p.specs && p.specs.length === 1) return Number(p.specs[0].id);
+  if (p && p.specs && line.specLabel) { const m = p.specs.find(x => (x.label || '') === line.specLabel); if (m) return Number(m.id); }
   return null;
 }
 
@@ -45,9 +46,8 @@ function rpFilteredOrders() {
     list = list.filter(o => {
       if ((o.items || []).some(it => rpLineMatches(it, it.productId || it.pid))) return true;
       if (!RP.includeBonus) return false;
-      const bl = o.bonusLines || [];
-      if (!bl.length) return false;
-      return RP.bonusFiltered ? bl.some(b => rpLineMatches(b, b.productId)) : true;
+      // Una bonificación solo cuenta si ella misma coincide con el producto/especificación
+      return (o.bonusLines || []).some(b => rpLineMatches(b, b.productId));
     });
   }
   list.sort((a, b) => { const td = ordDateTs(b) - ordDateTs(a); return td !== 0 ? td : b.id - a.id; });
@@ -112,13 +112,9 @@ function renderReports() {
           <button class="bs" style="font-size:11px;padding:4px 8px;color:#ef4444;border-color:#ef4444" onclick="rpPreset('')">✕ Limpiar</button>
         </div>
 
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:6px;padding:8px;background:#0d0f18;border-radius:8px;border:1px solid #2a3050">
-          <input type="checkbox" id="rp-bonus" checked style="width:16px;height:16px;accent-color:#10b981" onchange="RP.includeBonus=this.checked;rpRenderResults()"/>
-          <span style="font-size:12px;color:#f1f5f9">Incluir bonificaciones</span>
-        </label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:10px;padding:8px;background:#0d0f18;border-radius:8px;border:1px solid #2a3050">
-          <input type="checkbox" id="rp-bonus-f" style="width:16px;height:16px;accent-color:#10b981" onchange="RP.bonusFiltered=this.checked;rpRenderResults()"/>
-          <span style="font-size:12px;color:#f1f5f9">Filtrar también las bonificaciones por producto/especificación</span>
+          <input type="checkbox" id="rp-bonus" checked style="width:16px;height:16px;accent-color:#10b981" onchange="RP.includeBonus=this.checked;rpRenderResults()"/>
+          <span style="font-size:12px;color:#f1f5f9">Considerar también las bonificaciones (el pedido entra si su bonificación es del producto/especificación filtrado)</span>
         </label>
         <button class="bs" style="width:100%;font-size:12px;padding:8px" onclick="rpClearAll()">✕ Limpiar todos los filtros</button>
       </div>
@@ -244,7 +240,7 @@ function rpPreset(p) {
 
 function rpClearAll() {
   RP.clientIds = []; RP.prodIds = []; RP.specKeys = []; RP.origin = 'all'; RP.statuses = ['Concluido'];
-  RP.from = ''; RP.to = ''; RP.includeBonus = true; RP.bonusFiltered = false;
+  RP.from = ''; RP.to = ''; RP.includeBonus = true;
   RP.built = false; renderReports();
 }
 
