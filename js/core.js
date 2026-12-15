@@ -562,7 +562,7 @@ document.querySelectorAll('#nav button').forEach(b => b.classList.remove('active
 const pageEl = document.getElementById('page-'+name);
 if (pageEl) pageEl.classList.add('active');
 // Nuevo orden del nav: list, clients, products, routes, prospects, quotes
-const tabs = ['list','clients','products','routes','prospects','quotes'];
+const tabs = ['list','clients','products','routes','prospects','quotes','reports'];
 const idx  = tabs.indexOf(name);
 if (idx >= 0) {
   const btns = document.querySelectorAll('#nav button');
@@ -575,6 +575,7 @@ if (name==='products') { renderProducts(); renderPriceLists(); }
 if (name==='routes')   renderRoutes();
 if (name==='prospects') renderProspects();
 if (name==='quotes')    renderQuotesList();
+if (name==='reports')   renderReports();
 if (name==='config')    renderConfig();
 // Registrar en el historial del navegador para el botón Atrás de Android
 if (!_fromPop) {
