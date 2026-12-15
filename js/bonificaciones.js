@@ -1826,8 +1826,7 @@ function baSpecSelectHtml(pid, selId) {
   const p = S.products.find(x => x.id === Number(pid));
   if (!p) return '<span></span>';
   ensureProductSpecs(p);
-  let pool = p.specs.filter(s => s.active);
-  if (!pool.length) pool = p.specs.slice(0, 1);
+  const pool = activeSpecsFor(p, window._baCid);
   const label = s => `${s.label}${s.weightKg ? ' · ' + s.weightKg + 'kg' : ''}`;
   if (pool.length === 1) {
     return `<select class="ba-spec" style="width:100%;background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px"><option value="${pool[0].id}" selected>${label(pool[0])}</option></select>`;
@@ -1870,6 +1869,7 @@ function checkBonusAlert(cid, oid, onDone, extraOrd) {
 
   const { r, ri } = triggered[0];
 
+  window._baCid = cid;
   // Construir filas editables de bonificación
   const prodOpts = S.products.map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
   const bonusRowsHtml = (r.bonusItems||[]).map((bi,i) => {
@@ -2037,7 +2037,7 @@ function sendBonusOrder(cid, ri) {
     const p = S.products.find(x=>x.id===Number(bi.productId));
     // Precio por defecto: el de la lista del cliente. Especificación: la activa (si hay varias, se elige en el formulario)
     let specId = null;
-    if (p) { ensureProductSpecs(p); const act = p.specs.filter(s=>s.active); if (act.length === 1) specId = act[0].id; }
+    if (p) { ensureProductSpecs(p); const act = activeSpecsFor(p, _cid); if (act.length === 1) specId = act[0].id; }
     return { productId: Number(bi.productId), qty: Number(bi.qty)||1, price: cliPrice(_cid, Number(bi.productId), p?p.basePrice||0:0), specId, ruleName: r.name||'Bonificación', fromRuleId: Number(ri) };
   });
   window._bonusConfirmed = true;

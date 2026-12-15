@@ -682,11 +682,25 @@ function ensureProductSpecs(p) {
 // aún muestran esos campos (listas, buscadores, autocompletados de
 // productos sin pedido asociado) sigan funcionando sin cambios, mostrando
 // un valor representativo.
+// Especificación "exclusiva": tiene clientIds con uno o más clientes. Solo sale para ellos.
+function specIsExclusive(s) { return !!(s && Array.isArray(s.clientIds) && s.clientIds.length); }
+function curOrdCid() { return Number(document.getElementById('ord-cli')?.value) || 0; }
+// Especificaciones que se pueden elegir para un cliente:
+//  - las activas de la lista general (no exclusivas)
+//  - las exclusivas de ese cliente (aunque estén desactivadas en la lista general)
+function activeSpecsFor(p, cid) {
+  if (!p) return [];
+  const specs = p.specs || [];
+  const n = Number(cid);
+  let out = specs.filter(s => specIsExclusive(s) ? s.clientIds.map(Number).includes(n) : s.active);
+  if (!out.length) { const g = specs.find(s => !specIsExclusive(s)) || specs[0]; out = g ? [g] : []; }
+  return out;
+}
 function syncProductPrimarySpec(p) {
   if (!p) return;
   const specs = p.specs || [];
-  const active = specs.filter(s => s.active);
-  const primary = active[0] || specs[0] || null;
+  const active = specs.filter(s => s.active && !specIsExclusive(s));
+  const primary = active[0] || specs.find(s => !specIsExclusive(s)) || specs[0] || null;
   p.presentation = primary ? (primary.label || '') : (p.presentation || '');
   p.weightKg = primary ? primary.weightKg : (p.weightKg != null ? p.weightKg : null);
   if (primary && primary.unitSize != null) p.unitSize = primary.unitSize;
@@ -1185,8 +1199,7 @@ function renderSfTable() {
     S.products.forEach(p => {
       if (visible && !visible.includes(p.id) && !visible.includes(String(p.id))) return;
       ensureProductSpecs(p);
-      let specs = p.specs.filter(sp => sp.active);
-      if (!specs.length) specs = p.specs.slice(0, 1);
+      const specs = activeSpecsFor(p, cid);
       const price = cliPrice(cid, p.id, p.basePrice||0);
       specs.forEach(sp => {
         const w = Number(sp.weightKg != null ? sp.weightKg : p.weightKg) || 0;

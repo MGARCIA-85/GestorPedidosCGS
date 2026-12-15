@@ -331,7 +331,7 @@ function renderOrdBonusRows() {
     let specSelectHtml = '';
     if (blP) {
       ensureProductSpecs(blP);
-      const activeSpecs = blP.specs.filter(s=>s.active);
+      const activeSpecs = activeSpecsFor(blP, curOrdCid());
       if (activeSpecs.length > 1) {
         if (bl.specId == null || !activeSpecs.some(s=>String(s.id)===String(bl.specId))) bl.specId = null;
         const needsChoice = bl.specId == null;
@@ -439,7 +439,7 @@ const remBtn = '';
 const selectedP = it.pid ? S.products.find(p=>String(p.id)===String(it.pid)) : null;
 if (selectedP) {
   ensureProductSpecs(selectedP);
-  const activeSpecsForRow = selectedP.specs.filter(s => s.active);
+  const activeSpecsForRow = activeSpecsFor(selectedP, curOrdCid());
   if (activeSpecsForRow.length === 1 && it.specId == null) it.specId = activeSpecsForRow[0].id;
 }
 // Los botones de reordenar solo hacen falta si hay más de una línea; con
@@ -500,7 +500,7 @@ function setPid(i, val) {
   const p   = S.products.find(x => x.id === Number(val));
   if (p) {
     ensureProductSpecs(p);
-    const activeSpecs = p.specs.filter(s => s.active);
+    const activeSpecs = activeSpecsFor(p, cid);
     // Si solo hay una especificación activa, se autoselecciona; si hay
     // varias, queda sin elegir hasta que el usuario la escoja en la línea.
     ordItems[i].specId = activeSpecs.length === 1 ? activeSpecs[0].id : null;
@@ -713,7 +713,7 @@ const el = document.getElementById('sub'+i); if (!el) return;
 const it = ordItems[i]; if (!it.pid) { el.innerHTML=''; return; }
 const p  = S.products.find(x => x.id===Number(it.pid)); if (!p) { el.innerHTML=''; return; }
 ensureProductSpecs(p);
-const activeSpecs = p.specs.filter(s=>s.active);
+const activeSpecs = activeSpecsFor(p, cid);
 const canPickSpec = activeSpecs.length > 1;
 // Busca la especificación asignada entre TODAS (activa o no) — así, al
 // duplicar un pedido antiguo cuya especificación quedó inactiva, se sigue
@@ -851,7 +851,7 @@ function renderSapCalc() {
     const p = S.products.find(x => x.id === Number(it.pid));
     if (!p) return;
     ensureProductSpecs(p);
-    const chosenSpec = p.specs.find(s => String(s.id)===String(it.specId)) || p.specs.filter(s=>s.active)[0] || p.specs[0];
+    const chosenSpec = p.specs.find(s => String(s.id)===String(it.specId)) || activeSpecsFor(p, cid)[0] || p.specs[0];
     const priceWithIva = it.price != null ? it.price : cliPrice(cid, p.id, p.basePrice);
     const r = calcLine(p, it.qty, priceWithIva, chosenSpec ? chosenSpec.weightKg : null, chosenSpec ? chosenSpec.unitSize : null);
     if (!r) return;
@@ -863,7 +863,7 @@ function renderSapCalc() {
     const p = S.products.find(x => x.id === Number(bl.productId));
     if (!p) return;
     ensureProductSpecs(p);
-    const activeSpecs = p.specs.filter(s=>s.active);
+    const activeSpecs = activeSpecsFor(p, cid);
     const chosenSpec = p.specs.find(s=>String(s.id)===String(bl.specId)) || (activeSpecs.length<=1 ? (activeSpecs[0]||p.specs[0]) : null);
     const priceWithIva = Number(bl.price) || 0;
     const r = calcLine(p, bl.qty, priceWithIva, chosenSpec ? chosenSpec.weightKg : null, chosenSpec ? chosenSpec.unitSize : null);
@@ -1028,7 +1028,7 @@ if (isQuote && !window._quoteEmptyOk && !(document.getElementById('ord-quote')?.
     const p = S.products.find(x=>x.id===Number(it.pid));
     if (!p) return false;
     ensureProductSpecs(p);
-    const active = p.specs.filter(s=>s.active);
+    const active = activeSpecsFor(p, cid);
     const assigned = p.specs.find(s=>String(s.id)===String(it.specId));
     return active.length > 1 && !assigned;
   });
@@ -1041,7 +1041,7 @@ if (isQuote && !window._quoteEmptyOk && !(document.getElementById('ord-quote')?.
     const p = S.products.find(x=>x.id===Number(bl.productId));
     if (!p) return false;
     ensureProductSpecs(p);
-    const active = p.specs.filter(s=>s.active);
+    const active = activeSpecsFor(p, cid);
     const assigned = p.specs.find(s=>String(s.id)===String(bl.specId));
     return active.length > 1 && !assigned;
   });
@@ -1211,7 +1211,7 @@ const item = { productId:Number(it.pid), qty:Number(it.qty), customPrice:usedPri
 // ya hechos ni sus reportes.
 if (p) {
   ensureProductSpecs(p);
-  const chosenSpec = p.specs.find(s => String(s.id)===String(it.specId)) || p.specs.filter(s=>s.active)[0] || p.specs[0];
+  const chosenSpec = p.specs.find(s => String(s.id)===String(it.specId)) || activeSpecsFor(p, cid)[0] || p.specs[0];
   if (chosenSpec) {
     item.specId = chosenSpec.id;
     item.specLabel = chosenSpec.label;
