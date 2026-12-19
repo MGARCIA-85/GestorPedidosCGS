@@ -2191,7 +2191,15 @@ function _incOrderLabel(o) {
   const items = (o.items||[]).map(it => { const p = S.products.find(x=>x.id===Number(it.productId||it.pid)); return (p?p.name:'?') + ' ×' + it.qty; }).join(', ');
   return items.length > 70 ? items.slice(0,67) + '…' : items;
 }
-function _incChip(st) {
+// ¿El pedido tiene productos que realmente suman a la meta de la regla?
+function _incOrderContributes(cid, ri, o) {
+  const r = _bonusRule(cid, ri); if (!r) return false;
+  const counted = bonusRuleCountProducts(r);
+  const ex = (o.bonusCountAs||[]).filter(e => Number(e.cid)===Number(cid) && Number(e.ri)===Number(ri));
+  return (o.items||[]).some(it => { const pid = Number(it.productId||it.pid); return counted.includes(pid) || ex.some(e => Number(e.productId)===pid); });
+}
+function _incChip(st, contributes) {
+  if (st.state === 'counts' && contributes === false) return '';   // no suma a la meta: sin etiqueta
   const m = { counts: ['#052e16','#4ade80','✅ Cuenta'], declined: ['#3b1a1a','#f87171','🚫 Excluido / rechazado'],
               outside: ['#2a2410','#fbbf24','⏳ Fuera de fechas de la regla'], closed: ['#1e3a5f','#93c5fd','🎁 Ya bonificado'] };
   const [bg, fg, tx] = m[st.state] || m.outside;
@@ -2214,19 +2222,20 @@ function openIncludeOrder(cid, ri) {
     const has = (o.bonusLines||[]).length > 0;
     const exc = (o.bonusCountAs||[]).some(e => Number(e.cid)===cid && Number(e.ri)===ri);
     const cli = S.clients.find(c => c.id === Number(o.clientId));
+    const _chip = _incChip(st, _incOrderContributes(cid, ri, o));
     return `<div onclick="incPick(${o.id})" style="background:#0d0f18;border:1px solid #2a3050;border-radius:9px;padding:8px 10px;margin-bottom:6px;cursor:pointer">
       <div style="display:flex;justify-content:space-between;gap:6px;font-size:12px;color:#f1f5f9;font-weight:700">
         <span>${(cli&&incl.length>1)?cli.name+' · ':''}${o.quote?'Cot. '+o.quote:'Pedido #'+o.id}</span>
         <span style="color:#94a3b8;font-weight:400">${(o.date||'').split(',')[0]}</span>
       </div>
       <div style="font-size:11px;color:#94a3b8;margin:2px 0 4px">${_incOrderLabel(o)}</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap">${_incChip(st)}
+      <div style="display:flex;gap:4px;flex-wrap:wrap">${_chip}
         ${has?'<span style="font-size:10px;background:#052e16;color:#4ade80;border-radius:4px;padding:1px 6px">🎁 con bonificación</span>':''}
         ${exc?'<span style="font-size:10px;background:#2a1f45;color:#c4b5fd;border-radius:4px;padding:1px 6px">✳ con excepción</span>':''}
       </div></div>`;
   }).join('') || '<div style="padding:14px;text-align:center;font-size:12px;color:#64748b">No hay pedidos Confirmados o Concluidos para esta regla.</div>';
   document.getElementById('bonus-modal-body').innerHTML = `
-    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🔁 Incluir pedido</div>
+    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🔁 Incluir o excluir pedidos / productos</div>
     <div style="font-size:11px;color:#94a3b8;margin-bottom:4px">${r.name||'Regla de bonificación'} · toca un pedido para incluirlo o excluirlo de la meta</div>
     <div style="font-size:11px;color:#94a3b8;background:#0d0f18;border-radius:7px;padding:6px 8px;margin-bottom:8px">Acumulado actual: ${prog||'—'}</div>
     <div style="max-height:58vh;overflow-y:auto">${rows}</div>
@@ -2281,7 +2290,7 @@ function incPick(oid) {
   document.getElementById('bonus-modal-body').innerHTML = `
     <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🔁 Pedido y bonificación</div>
     <div style="font-size:11px;color:#94a3b8;margin-bottom:6px">${r.name||'Regla'} · ${cli?cli.name+' · ':''}${ord.quote?'Cot. '+ord.quote:'#'+ord.id} · ${(ord.date||'').split(',')[0]}</div>
-    <div style="margin-bottom:8px">${_incChip(st)}</div>
+    <div style="margin-bottom:8px">${_incChip(st, _incOrderContributes(cid, ri, ord))}</div>
     ${closed?`<div style="font-size:11px;color:#93c5fd;background:#10233b;border-radius:7px;padding:6px 8px;margin-bottom:8px">Este pedido ya se contó en una bonificación entregada${delOrd?' (pedido #'+delOrd.deliveredOid+')':''}. Si lo excluyes, se revierte esa bonificación cuando deje de cumplirse la meta.</div>`:''}
     <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">¿ESTE PEDIDO CUENTA PARA LA META?</div>
     <div style="display:flex;gap:8px;margin-bottom:10px">

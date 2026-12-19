@@ -834,7 +834,7 @@ ${(()=>{
         </div>
       </div>
       ${bars}
-      <button onclick="openIncludeOrder(${ownerCid},${ri})" style="width:100%;background:#1e293b;border:1px solid #f59e0b;border-radius:6px;color:#fbbf24;padding:7px;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🔁 Incluir pedido</button>
+      <button onclick="openIncludeOrder(${ownerCid},${ri})" style="width:100%;background:#1e293b;border:1px solid #f59e0b;border-radius:6px;color:#fbbf24;padding:7px;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🔁 Incluir o excluir pedidos / productos</button>
       ${complete?`<button onclick="sendBonusOrder(${ownerCid},${ri})" style="width:100%;background:#052e16;border:1px solid #10b981;border-radius:6px;color:#10b981;padding:8px;font-size:12px;font-weight:700;cursor:pointer;margin-top:6px">🎁 Enviar bonificación</button><button onclick="deliverBonus(${ownerCid},${ri})" style="width:100%;background:#1e293b;border:1px solid #64748b;border-radius:6px;color:#94a3b8;padding:6px;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🔄 Reiniciar</button>`:''}
     </div>`;
   }).join('');
