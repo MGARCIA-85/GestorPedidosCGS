@@ -50,7 +50,7 @@ function rpFilteredOrders() {
       return (o.bonusLines || []).some(b => rpLineMatches(b, b.productId));
     });
   }
-  list.sort((a, b) => { const td = ordDateTs(b) - ordDateTs(a); return td !== 0 ? td : b.id - a.id; });
+  list.sort(ordSortCmp(false));
   return list;
 }
 

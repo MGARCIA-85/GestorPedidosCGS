@@ -1996,7 +1996,7 @@ function clearReportFilters() {
 function getReportFiltered() {
   const _prospectIds1 = new Set(S.clients.filter(c=>c.isProspect).map(c=>c.id));
   const ords = S.orders.filter(o=>!_prospectIds1.has(Number(o.clientId)) && !o.cancelled);
-  const base = _orderAsc ? [...ords].filter(o=>!o.routeId).sort((a,b)=>{ const td=ordDateTs(a)-ordDateTs(b); return td!==0?td:a.id-b.id; }) : [...ords].filter(o=>!o.routeId).sort((a,b)=>{ const td=ordDateTs(b)-ordDateTs(a); return td!==0?td:b.id-a.id; });
+  const base = [...ords].filter(o=>!o.routeId).sort(ordSortCmp(_orderAsc));
   let filtered = _orderTab === 'all' ? base : base.filter(o=>o.status===_orderTab);
   const fCli  = (document.getElementById('f-cli-report')?.value||'').trim();
   const fFrom = document.getElementById('f-date-from')?.value;
@@ -2682,6 +2682,35 @@ function closeOrderFiltersOutside(e) {
   document.removeEventListener('click', closeOrderFiltersOutside);
 }
 
+// ── Orden manual de los pedidos de un mismo día ──
+let _ordReorder = false;
+function toggleOrderReorder() {
+  _ordReorder = !_ordReorder;
+  const btn = document.getElementById('btn-ord-reorder');
+  if (btn) { btn.textContent = _ordReorder ? '✔ Listo' : '↕️'; btn.style.background = _ordReorder ? '#f59e0b' : ''; btn.style.color = _ordReorder ? '#000' : ''; }
+  if (_ordReorder) toast('↕️ Usa ▲ ▼ para ordenar los pedidos de un mismo día', '#f59e0b');
+  renderList();
+}
+// dir: -1 = subir en la lista, 1 = bajar (siempre dentro del mismo día)
+function moveOrderInDay(oid, dir) {
+  const o = S.orders.find(x => x.id === oid); if (!o) return;
+  const ts = ordDateTs(o);
+  const visible = getReportFiltered().filter(x => ordDateTs(x) === ts);   // en el orden que se ve
+  const i = visible.findIndex(x => x.id === oid), j = i + dir;
+  if (i < 0 || j < 0 || j >= visible.length) return;
+  const other = visible[j];
+  // Se fija el orden de TODOS los pedidos de ese día (incluidos los que hoy no se ven por filtros)
+  const all = S.orders.filter(x => ordDateTs(x) === ts).sort(ordSortCmp(true));
+  all.forEach((x, k) => { x.dayOrder = k + 1; });
+  const t = o.dayOrder; o.dayOrder = other.dayOrder; other.dayOrder = t;
+  save();
+  const y = window.scrollY;
+  renderList();
+  window.scrollTo(0, y);
+  const card = document.querySelector(`#lst-body .card[data-oid="${oid}"]`);
+  if (card) card.scrollIntoView({ block: 'nearest' });
+}
+
 function toggleOrderSort() {
   _orderAsc = !_orderAsc;
   const btn = document.getElementById('btn-ord-sort');
@@ -2718,6 +2747,9 @@ document.getElementById('lt').textContent = `Pedidos (${filtered.length})`;
 const body = document.getElementById('lst-body');
 if (!filtered.length) { body.innerHTML='<div style="text-align:center;color:#64748b;padding:40px">Sin pedidos sin ruta.</div>'; return; }
 body.innerHTML = '';
+// Pedidos por día (para las flechas de orden manual)
+const _dayCount = {}, _dayPos = {};
+filtered.forEach(o => { const k = ordDateTs(o); _dayPos[o.id] = _dayCount[k] || 0; _dayCount[k] = (_dayCount[k] || 0) + 1; });
 filtered.forEach(o => {
 const sapCalc = o.sapMode ? getSapCalcForOrder(o) : null;
 const _blocked = isOrderBlocked(o);
@@ -2729,7 +2761,13 @@ card.dataset.oid = o.id;
 card.style.borderLeftWidth = '3px';
 card.style.borderLeftStyle = 'solid';
 card.style.borderLeftColor = swipeColor;
-card.innerHTML = `
+const _dk = ordDateTs(o);
+const _arrows = (_ordReorder && _dayCount[_dk] > 1) ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px dashed #2a3050">
+  <span style="font-size:10px;color:#94a3b8">Orden dentro del día (${_dayPos[o.id]+1} de ${_dayCount[_dk]})</span>
+  <button onclick="event.stopPropagation();moveOrderInDay(${o.id},-1)" ${_dayPos[o.id]===0?'disabled':''} style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#f1f5f9;padding:4px 12px;font-size:14px;cursor:pointer;${_dayPos[o.id]===0?'opacity:.3':''}">▲</button>
+  <button onclick="event.stopPropagation();moveOrderInDay(${o.id},1)" ${_dayPos[o.id]===_dayCount[_dk]-1?'disabled':''} style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#f1f5f9;padding:4px 12px;font-size:14px;cursor:pointer;${_dayPos[o.id]===_dayCount[_dk]-1?'opacity:.3':''}">▼</button>
+</div>` : '';
+card.innerHTML = _arrows + `
 <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:6px">
 <input type="checkbox" class="ord-report-chk" data-oid="${o.id}"
   style="width:16px;height:16px;margin-top:3px;cursor:pointer;accent-color:#10b981;flex-shrink:0"

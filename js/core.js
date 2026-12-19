@@ -333,6 +333,18 @@ function clientNameColor(o) {
   return '#f1f5f9'; // Cotización = blanco
 }
 
+// Orden dentro de un mismo día: el que el usuario fijó a mano (dayOrder) o, si no, el de creación (id)
+function ordDayKey(o) { return o.dayOrder != null ? Number(o.dayOrder) : 1e9 + Number(o.id || 0); }
+// Comparador de pedidos: por fecha y, dentro del mismo día, por el orden fijado a mano / de creación
+function ordSortCmp(asc) {
+  return (a, b) => {
+    const td = ordDateTs(a) - ordDateTs(b);
+    if (td !== 0) return asc ? td : -td;
+    const kd = ordDayKey(a) - ordDayKey(b);
+    return asc ? kd : -kd;
+  };
+}
+
 function ordDateTs(o) {
   // Parsear fecha del pedido en formato "d/m/yyyy, ..." o "d/m/yyyy"
   const raw = (o.date||'').split(',')[0].trim();
