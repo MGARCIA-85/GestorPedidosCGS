@@ -1291,7 +1291,7 @@ function generateRouteOrders(rid, routeTitle, selDepts, selMuns, selRutas) {
       // Todos los pedidos históricos del cliente, ordenados por más reciente
       const histOrdenes = [...S.orders]
         .filter(o => Number(o.clientId) === c.id)
-        .sort((a,b) => { const td = ordDateTs(b)-ordDateTs(a); return td !== 0 ? td : b.id-a.id; });
+        .sort(ordSortCmp(false));
 
       // Construir lista de productos únicos de TODO el historial del cliente
       // Para cada producto, usar el precio más reciente

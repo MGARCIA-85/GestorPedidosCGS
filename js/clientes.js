@@ -623,7 +623,7 @@ const _lastPr = {};
 {
   const _ids = getEffectiveClientIds(c.id);
   [...S.orders].filter(o => !o.cancelled && _ids.includes(Number(o.clientId)))
-    .sort((x,y) => { const td = ordDateTs(y)-ordDateTs(x); return td!==0 ? td : (y.id-x.id); })
+    .sort(ordSortCmp(false))
     .forEach(o => (o.items||[]).forEach(it => {
       const k = Number(it.productId);
       if (_lastPr[k] === undefined && it.customPrice != null) _lastPr[k] = { price: Number(it.customPrice), ts: ordDateTs(o) };

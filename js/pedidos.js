@@ -31,7 +31,7 @@ function renderQuotesList() {
     body.innerHTML = '<div style="text-align:center;color:#64748b;padding:30px 10px;font-size:13px">Aún no tienes cotizaciones.<br>Presiona "+ Nueva" y elige un prospecto como cliente.</div>';
     return;
   }
-  const sorted = [...quotes].sort((a,b)=>ordDateTs(b)-ordDateTs(a));
+  const sorted = [...quotes].sort(ordSortCmp(false));
   body.innerHTML = sorted.map(o => {
     const disp = orderTotalWithIva(o);
     const sCls = o.cancelled?'#ef4444':o.status==='Concluido'?'#4ade80':o.status==='Confirmado'?'#60a5fa':'#f1f5f9';
@@ -299,7 +299,7 @@ if (editingOid === null && !_duplicatingData && !_isDuplicateSession) {
   // Recopilar TODOS los pedidos del cliente (cualquier estado), ordenados del más nuevo al más viejo
   const facturados = [...S.orders]
     .filter(o => Number(o.clientId) === cid && o.items && o.items.length)
-    .sort((a,b) => { const td = ordDateTs(b)-ordDateTs(a); return td !== 0 ? td : b.id-a.id; });
+    .sort(ordSortCmp(false));
   ordItems = [{ pid:'', qty:1 }];
   ordBonusLines = [];
   ordComments = [''];
@@ -2526,7 +2526,7 @@ function generateMultiFilterReport() {
 
   if (!filtered.length) { toast('No hay pedidos que coincidan con los filtros', '#f59e0b'); return; }
 
-  filtered.sort((a,b)=>ordDateTs(a)-ordDateTs(b));
+  filtered.sort(ordSortCmp(true));
 
   const b = S.biz || {};
   const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];

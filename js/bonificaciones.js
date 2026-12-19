@@ -1101,7 +1101,7 @@ function generateBonusSimpleReport(cid, fromStr, toStr, includeBonus=true, prodI
   let allOrders = S.orders
     .filter(o => _effIdsRep1.includes(Number(o.clientId)) &&
       (o.status==='Confirmado'||o.status==='Concluido'))
-    .sort((a,b)=>ordDateTs(a)-ordDateTs(b))
+    .sort(ordSortCmp(true))
     .filter(o => { const ds=toYMD(o.date); return ds>=fromStr && ds<=toStr; });
 
   // Filtrar por productos seleccionados (si hay alguno)
@@ -1263,7 +1263,7 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
   const allOrders = S.orders
     .filter(o => _effIdsRep2.includes(Number(o.clientId)) &&
       (o.status==='Confirmado'||o.status==='Concluido'))
-    .sort((a,b)=>ordDateTs(a)-ordDateTs(b));
+    .sort(ordSortCmp(true));
 
   // Obtener reglas del cliente — activas e inactivas
   const ownRulesRep = ((S.bonuses && (S.bonuses[cid] || S.bonuses[String(cid)])) || []).map(r => ({ rule:r, ownerCid: Number(cid) }));
@@ -1289,7 +1289,7 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
     // Usamos siempre el dueño REAL de la regla (más sus clientes adicionales si tiene),
     // sin importar desde la ficha de qué cliente se esté viendo este reporte.
     const ruleOrders = S.orders.filter(o => [_ruleOwnerCid, ...(rule.extraClientIds||[]).map(Number)].includes(Number(o.clientId)) &&
-          (o.status==='Confirmado'||o.status==='Concluido')).sort((a,b)=>ordDateTs(a)-ordDateTs(b));
+          (o.status==='Confirmado'||o.status==='Concluido')).sort(ordSortCmp(true));
 
     const vigStart = rule.vigenciaStart || fromStr;
     const vigEnd   = rule.vigenciaEnd   || toStr;
@@ -1824,7 +1824,7 @@ function verifyOldBonusOrders(cid) {
     Number(o.clientId) === cid &&
     o.bonusLines && o.bonusLines.length &&
     o.bonusLines.some(bl => !bl.fromRuleId && !bl.exceptional)
-  ).sort((a,b) => ordDateTs(a) - ordDateTs(b));
+  ).sort(ordSortCmp(true));
 
   const originalOrders = S.orders;
   let verifiedCount = 0;
@@ -2259,7 +2259,7 @@ function openIncludeOrder(cid, ri) {
   if (!r) { toast('No se encontró la regla', '#ef4444'); return; }
   const incl = [cid, ...(r.extraClientIds||[]).map(Number)];
   const ords = S.orders.filter(o => incl.includes(Number(o.clientId)) && !o.cancelled && (o.status==='Confirmado' || o.status==='Concluido'))
-    .sort((a,b) => (ordDateTs(b) - ordDateTs(a)) || (b.id - a.id)).slice(0, 80);
+    .sort(ordSortCmp(false)).slice(0, 80);
   window._inc = { cid, ri, oid: null };
   const prog = calcBonusProgress(cid, r).filter(p => p.threshold && !p.isDetail)
     .map(p => `${p.label}: <strong style="color:#f1f5f9">${p.app + p.manual}/${p.threshold}</strong>`).join(' · ');

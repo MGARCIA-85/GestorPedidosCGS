@@ -186,7 +186,7 @@ function runGlobalSearch() {
   const rts = (S.routes||[]).filter(x => match(x.name));
 
   // ── Pedidos ───────────────────────────────────────
-  const ords = [...S.orders].sort((a,b)=>{ const td=ordDateTs(b)-ordDateTs(a); return td!==0?td:b.id-a.id; }).filter(x =>
+  const ords = [...S.orders].sort(ordSortCmp(false)).filter(x =>
     match(x.clientName) ||
     match(x.quote||'') ||
     match(x.oc||'') ||
