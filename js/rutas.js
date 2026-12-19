@@ -151,10 +151,13 @@ function renderRoutes() {
       const va=_getSortVal(a,key), vb=_getSortVal(b,key);
       return typeof va==='string' ? va.localeCompare(vb,'es') : va-vb;
     };
-    const orderedOrders = [...orders].sort((a,b) => {
+    let orderedOrders = [...orders].sort((a,b) => {
       if (rSort1==='default'||rSort1==='manual') return 0;
       return _cmpR(a,b,rSort1) || _cmpR(a,b,rSort2) || _cmpR(a,b,rSort3);
     });
+    // Orden fijado a mano para pedidos de un mismo día (no aplica en "Manual", que ya es arrastrando)
+    const _dayOrdOk = ['default','recent','old'].includes(rSort1);
+    if (_dayOrdOk) orderedOrders = ordApplyDayOrder(orderedOrders, rSort1 === 'old');
     // Filtro por Sector (independiente del orden elegido arriba)
     if (!window._routeMunFilter) window._routeMunFilter = {};
     const munFilterVal = window._routeMunFilter[r.id] || '';
@@ -174,12 +177,18 @@ function renderRoutes() {
     const isOpen   = !!window._routeOpen[r.id];
     const isPinned = (S.pinnedRoutes||[]).includes(r.id);
 
+    if (!window._routeShown) window._routeShown = {};
+    window._routeShown[r.id] = filteredOrders.map(o => o.id);
+    const _rDayCnt = {}, _rDayPos = {};
+    filteredOrders.forEach(o => { const k = ordDateTs(o); _rDayPos[o.id] = _rDayCnt[k] || 0; _rDayCnt[k] = (_rDayCnt[k] || 0) + 1; });
+    const _rReorder = !!(window._routeReorder && window._routeReorder[r.id]);
     const ordRows = filteredOrders.length ? filteredOrders.map((o, rIdx) => {
       const sapCalc = o.sapMode ? getSapCalcForOrder(o) : null;
       const statusColor = isOrderBlocked(o)?'#a855f7':o.status==='Concluido'?'#4ade80':o.status==='Confirmado'?'#60a5fa':'#f1f5f9';
       const ordOpen = window._ordOpen && window._ordOpen[o.id];
 
       return `<div data-oid="${o.id}" data-rid="${r.id}" style="background:#161929;border-radius:8px;margin-bottom:6px;border-left-width:3px;border-left-style:solid;border-left-color:${statusColor};overflow:hidden;${rSort==='manual'?'cursor:grab':''}">
+        ${(_rReorder && _dayOrdOk && _rDayCnt[ordDateTs(o)] > 1) ? `<div style="padding:8px 10px 0">${ordArrowsHtml(o.id, 'route:'+r.id, _rDayPos[o.id], _rDayCnt[ordDateTs(o)])}</div>` : ''}
         <!-- CABECERA: siempre visible, clic para expandir -->
         <div onclick="toggleRouteOrd(${o.id})" style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;cursor:pointer">
           <div style="flex:1;min-width:0;display:flex;align-items:center;gap:6px">
@@ -284,6 +293,7 @@ ${orderInfoHtml(o, {showName:true, prefix:`#${rIdx+1} `, nameSize:13})}
               <option value="recent" ${(rSort3||'none')==='recent'?'selected':''}>Más recientes</option>
               <option value="old"    ${(rSort3||'none')==='old'?'selected':''}>Más antiguos</option>
             </select>
+            <button onclick="toggleRouteReorder(${r.id})" title="Ordenar a mano los pedidos de un mismo día" style="flex-shrink:0;font-size:11px;padding:4px 8px;background:${_rReorder?'#f59e0b':'#161929'};border:1px solid #f59e0b;border-radius:6px;color:${_rReorder?'#000':'#f59e0b'};cursor:pointer">${_rReorder?'✔ Listo':'↕️'}</button>
           </div>
         </div>
         ${munOptions.length?`<div style="margin-bottom:8px">
@@ -306,6 +316,19 @@ ${orderInfoHtml(o, {showName:true, prefix:`#${rIdx+1} `, nameSize:13})}
       }
     });
   }, 100);
+}
+
+function toggleRouteReorder(rid) {
+  if (!window._routeReorder) window._routeReorder = {};
+  const raw = (S.routeOrdSort||{})[rid] || {};
+  const s1 = typeof raw === 'object' ? (raw.s1 || 'default') : raw;
+  if (!['default','recent','old'].includes(s1)) {
+    toast('Para ordenar por día elige "Como se agregaron", "Más recientes" o "Más antiguos" (en "Manual" se arrastra con ≡)', '#f59e0b');
+    return;
+  }
+  window._routeReorder[rid] = !window._routeReorder[rid];
+  if (window._routeReorder[rid]) toast('↕️ Usa ▲ ▼ para ordenar los pedidos de un mismo día', '#f59e0b');
+  const y = window.scrollY; renderRoutes(); window.scrollTo(0, y);
 }
 
 function toggleRouteOrd(oid) {
@@ -889,6 +912,7 @@ function generateRouteReport(rid, selIds, returnHTML=false) {
   if (rSort1 !== 'default' && rSort1 !== 'manual') {
     orders.sort((a,b) => _cmp(a,b,rSort1) || _cmp(a,b,rSort2) || _cmp(a,b,rSort3));
   }
+  if (['default','recent','old'].includes(rSort1)) orders = ordApplyDayOrder(orders, rSort1 === 'old');
   const b = S.biz;
   const tDisp = orders.reduce((s,o)=>s+orderTotalWithIva(o),0);
   const tPend = orders.filter(o=>o.status==='Confirmado').reduce((s,o)=>s+orderTotalWithIva(o),0);

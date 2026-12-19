@@ -333,7 +333,7 @@ function cliOrdSelectedIdsInDisplayOrder(cid) {
   // Respaldo (la ficha no está dibujada): ordenar igual que la lista
   const asc = !!window._cliOrdAsc;
   return [...sel].map(id => S.orders.find(o => o.id === id)).filter(Boolean)
-    .sort((a,b) => { const td = asc ? ordDateTs(a)-ordDateTs(b) : ordDateTs(b)-ordDateTs(a); return td!==0 ? td : (asc ? a.id-b.id : b.id-a.id); })
+    .sort(ordSortCmp(asc))
     .map(o => o.id);
 }
 
@@ -432,6 +432,22 @@ function openDelFromCli(oid) {
     save(); renderClients(); renderList();
     toast('Pedido eliminado');
   });
+}
+
+function toggleCliReorder(cid) {
+  window._cliReorder = !window._cliReorder;
+  if (!window._cliSecOpen) window._cliSecOpen = {};
+  window._cliSecOpen['cso-' + cid] = true;
+  if (window._cliReorder) {
+    // abrir los meses para ver las flechas
+    (window._cliShown && window._cliShown[cid] || []).forEach(id => {
+      const o = S.orders.find(x => x.id === id); if (!o) return;
+      const p = (o.date||'').split(',')[0].split('/');
+      if (p.length === 3) window._cliSecOpen[`cso-month-${cid}-${parseInt(p[2])}-${String(parseInt(p[1])).padStart(2,'0')}`] = true;
+    });
+    toast('↕️ Usa ▲ ▼ para ordenar los pedidos de un mismo día', '#f59e0b');
+  }
+  const y = window.scrollY; renderClients(); window.scrollTo(0, y);
 }
 
 function toggleCliSec(id) {
@@ -906,7 +922,11 @@ ${(()=>{
 
 ${(()=>{
   const _effIds = getEffectiveClientIds(c.id);
-  const cliOrds = [...S.orders].filter(o=>_effIds.includes(Number(o.clientId))).sort((a,b)=>{ const td=window._cliOrdAsc?ordDateTs(a)-ordDateTs(b):ordDateTs(b)-ordDateTs(a); return td!==0?td:(window._cliOrdAsc?a.id-b.id:b.id-a.id); });
+  const cliOrds = [...S.orders].filter(o=>_effIds.includes(Number(o.clientId))).sort(ordSortCmp(!!window._cliOrdAsc));
+  if (!window._cliShown) window._cliShown = {};
+  window._cliShown[c.id] = cliOrds.map(o => o.id);
+  const _cDayCnt = {}, _cDayPos = {};
+  cliOrds.forEach(o => { const k = ordDateTs(o); _cDayPos[o.id] = _cDayCnt[k] || 0; _cDayCnt[k] = (_cDayCnt[k] || 0) + 1; });
   if (!cliOrds.length) return '';
   const rows_map = {};
   cliOrds.forEach(o=>{
@@ -915,6 +935,7 @@ ${(()=>{
     const reactBtn = o.cancelled ? `<button onclick="reactivateOrder(${o.id})" style="width:100%;padding:6px 0;background:transparent;border:1px solid #10b981;border-radius:6px;color:#10b981;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🔄 Reactivar pedido</button>` : '';
     const _isInherited = Number(o.clientId) !== Number(c.id);
     const rowHtml = `<div data-cli-oid="${o.id}" style="background:#161929;border-radius:8px;padding:8px 10px;margin-bottom:8px;border-left-width:3px;border-left-style:solid;border-left-color:${sCls};touch-action:pan-y">
+      ${(window._cliReorder && _cDayCnt[ordDateTs(o)] > 1) ? ordArrowsHtml(o.id, 'cli:'+c.id, _cDayPos[o.id], _cDayCnt[ordDateTs(o)]) : ''}
       ${_isInherited?`<div style="font-size:10px;color:#a855f7;font-weight:700;margin-bottom:4px">📁 Cuenta anterior</div>`:''}
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">
         <div style="display:flex;align-items:flex-start;gap:8px">
@@ -940,6 +961,7 @@ ${orderInfoHtml(o, {delivery:true})}
     <div onclick="toggleCliSec('cso-${c.id}')" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;padding:2px 0;margin-bottom:4px">
       <span style="font-size:11px;color:${cliOrds.length?'#4ade80':'#94a3b8'};font-weight:700">📦 ÚLTIMOS PEDIDOS${cliOrds.length?` (${cliOrds.length})`:''}</span>
       <div style="display:flex;align-items:center;gap:6px">
+        <button onclick="event.stopPropagation();toggleCliReorder(${c.id})" title="Ordenar a mano los pedidos de un mismo día" style="font-size:11px;padding:2px 8px;background:${window._cliReorder?'#f59e0b':'transparent'};border:1px solid #f59e0b;border-radius:5px;color:${window._cliReorder?'#000':'#f59e0b'};cursor:pointer">${window._cliReorder?'✔ Listo':'↕️'}</button>
         <button onclick="event.stopPropagation();showBonusHistoryReport(${c.id})" style="font-size:10px;padding:2px 8px;background:transparent;border:1px solid #10b981;border-radius:5px;color:#10b981;cursor:pointer">📋 Detalle Pedidos</button>
         <span style="color:#64748b;font-size:11px">▼</span>
       </div>

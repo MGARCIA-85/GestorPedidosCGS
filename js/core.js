@@ -345,6 +345,32 @@ function ordSortCmp(asc) {
   };
 }
 
+// Dentro de una lista ya ordenada (por ruta, alfabético, etc.), reacomoda SOLO los pedidos de un mismo día
+// según el orden fijado a mano, usando los mismos huecos que ya ocupaban. asc=true: orden cronológico del día.
+function ordApplyDayOrder(list, asc) {
+  const byDay = new Map();
+  list.forEach((o, i) => { const k = ordDateTs(o); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(i); });
+  const out = list.slice();
+  byDay.forEach(idxs => {
+    const grp = idxs.map(i => list[i]);
+    if (grp.length < 2 || !grp.some(o => o.dayOrder != null)) return;
+    const sorted = grp.slice().sort((a, b) => asc ? ordDayKey(a) - ordDayKey(b) : ordDayKey(b) - ordDayKey(a));
+    idxs.forEach((pos, n) => { out[pos] = sorted[n]; });
+  });
+  return out;
+}
+// Flechas ▲ ▼ para ordenar pedidos del mismo día (pos: lugar en su día, total: cuántos hay ese día)
+function ordArrowsHtml(oid, scope, pos, total) {
+  const sc = scope ? `,'${scope}'` : '';
+  const dis = (c) => c ? 'disabled' : '';
+  const op  = (c) => c ? 'opacity:.3;' : '';
+  return `<div onclick="event.stopPropagation()" style="display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px dashed #2a3050">
+  <span style="font-size:10px;color:#94a3b8">Orden dentro del día (${pos+1} de ${total})</span>
+  <button onclick="event.stopPropagation();moveOrderInDay(${oid},-1${sc})" ${dis(pos===0)} style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#f1f5f9;padding:4px 12px;font-size:14px;cursor:pointer;${op(pos===0)}">▲</button>
+  <button onclick="event.stopPropagation();moveOrderInDay(${oid},1${sc})" ${dis(pos===total-1)} style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#f1f5f9;padding:4px 12px;font-size:14px;cursor:pointer;${op(pos===total-1)}">▼</button>
+</div>`;
+}
+
 function ordDateTs(o) {
   // Parsear fecha del pedido en formato "d/m/yyyy, ..." o "d/m/yyyy"
   const raw = (o.date||'').split(',')[0].trim();

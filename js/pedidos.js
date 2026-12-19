@@ -2691,11 +2691,18 @@ function toggleOrderReorder() {
   if (_ordReorder) toast('↕️ Usa ▲ ▼ para ordenar los pedidos de un mismo día', '#f59e0b');
   renderList();
 }
-// dir: -1 = subir en la lista, 1 = bajar (siempre dentro del mismo día)
-function moveOrderInDay(oid, dir) {
+// dir: -1 = subir, 1 = bajar (siempre dentro del mismo día). scope: '' (lista), 'cli:ID' (ficha) o 'route:ID' (ruta)
+function _ordVisibleIds(scope) {
+  if (!scope) return getReportFiltered().map(o => o.id);
+  const [k, id] = scope.split(':');
+  if (k === 'cli')   return ((window._cliShown || {})[id]) || [];
+  if (k === 'route') return ((window._routeShown || {})[id]) || [];
+  return [];
+}
+function moveOrderInDay(oid, dir, scope) {
   const o = S.orders.find(x => x.id === oid); if (!o) return;
   const ts = ordDateTs(o);
-  const visible = getReportFiltered().filter(x => ordDateTs(x) === ts);   // en el orden que se ve
+  const visible = _ordVisibleIds(scope).map(id => S.orders.find(x => x.id === id)).filter(x => x && ordDateTs(x) === ts);   // en el orden que se ve
   const i = visible.findIndex(x => x.id === oid), j = i + dir;
   if (i < 0 || j < 0 || j >= visible.length) return;
   const other = visible[j];
@@ -2705,9 +2712,11 @@ function moveOrderInDay(oid, dir) {
   const t = o.dayOrder; o.dayOrder = other.dayOrder; other.dayOrder = t;
   save();
   const y = window.scrollY;
-  renderList();
+  if (scope && scope.startsWith('cli:')) renderClients();
+  else if (scope && scope.startsWith('route:')) renderRoutes();
+  else renderList();
   window.scrollTo(0, y);
-  const card = document.querySelector(`#lst-body .card[data-oid="${oid}"]`);
+  const card = document.querySelector(`[data-oid="${oid}"], [data-cli-oid="${oid}"]`);
   if (card) card.scrollIntoView({ block: 'nearest' });
 }
 
@@ -2762,11 +2771,7 @@ card.style.borderLeftWidth = '3px';
 card.style.borderLeftStyle = 'solid';
 card.style.borderLeftColor = swipeColor;
 const _dk = ordDateTs(o);
-const _arrows = (_ordReorder && _dayCount[_dk] > 1) ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px dashed #2a3050">
-  <span style="font-size:10px;color:#94a3b8">Orden dentro del día (${_dayPos[o.id]+1} de ${_dayCount[_dk]})</span>
-  <button onclick="event.stopPropagation();moveOrderInDay(${o.id},-1)" ${_dayPos[o.id]===0?'disabled':''} style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#f1f5f9;padding:4px 12px;font-size:14px;cursor:pointer;${_dayPos[o.id]===0?'opacity:.3':''}">▲</button>
-  <button onclick="event.stopPropagation();moveOrderInDay(${o.id},1)" ${_dayPos[o.id]===_dayCount[_dk]-1?'disabled':''} style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#f1f5f9;padding:4px 12px;font-size:14px;cursor:pointer;${_dayPos[o.id]===_dayCount[_dk]-1?'opacity:.3':''}">▼</button>
-</div>` : '';
+const _arrows = (_ordReorder && _dayCount[_dk] > 1) ? ordArrowsHtml(o.id, '', _dayPos[o.id], _dayCount[_dk]) : '';
 card.innerHTML = _arrows + `
 <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:6px">
 <input type="checkbox" class="ord-report-chk" data-oid="${o.id}"
