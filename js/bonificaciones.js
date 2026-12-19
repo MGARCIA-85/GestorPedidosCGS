@@ -11,6 +11,20 @@ function calcBonusProgress(cid, r, extraOrd) {
   // Obtener índice de la regla para excluir pedidos que la rechazaron
   const ruleIdx = (S.bonuses[cid]||[]).indexOf(r);
 
+  // Excepciones: en un pedido concreto, un producto que NO está en la regla puede "contar como"
+  // otro producto de la regla (con un factor). Se guarda en el pedido: o.bonusCountAs
+  const ruleItems = o => {
+    const base = o.items || [];
+    const ex = (o.bonusCountAs || []).filter(e => ruleIdx >= 0 && Number(e.cid) === Number(cid) && Number(e.ri) === ruleIdx);
+    if (!ex.length) return base;
+    const extra = [];
+    base.forEach(it => ex.forEach(e => {
+      if (Number(it.productId || it.pid) === Number(e.productId))
+        extra.push({ productId: Number(e.asProductId), pid: Number(e.asProductId), qty: Number(it.qty) * (Number(e.factor) || 1), _virtual: true });
+    }));
+    return base.concat(extra);
+  };
+
   const _includedCids = [Number(cid), ...(r.extraClientIds||[]).map(Number)];
   let orders = S.orders.filter(o =>
     _includedCids.includes(Number(o.clientId)) &&
@@ -53,7 +67,7 @@ function calcBonusProgress(cid, r, extraOrd) {
       let appUnits = 0;
       orders.forEach(o => {
         if (!orderPassesFilter(o)) return;
-        o.items.forEach(it => {
+        ruleItems(o).forEach(it => {
           if (Number(it.productId||it.pid) === t.productId) appUnits += Number(it.qty);
         });
       });
@@ -67,7 +81,7 @@ function calcBonusProgress(cid, r, extraOrd) {
         let qty = 0;
         orders.forEach(o => {
           if (!orderPassesFilter(o)) return;
-          o.items.forEach(it => { if (Number(it.productId||it.pid)===pid) qty+=Number(it.qty); });
+          ruleItems(o).forEach(it => { if (Number(it.productId||it.pid)===pid) qty+=Number(it.qty); });
         });
         const prod = S.products.find(x=>x.id===pid);
         totalMixPool += qty;
@@ -80,7 +94,7 @@ function calcBonusProgress(cid, r, extraOrd) {
       let appUnits = 0;
       orders.forEach(o => {
         if (!orderPassesFilter(o)) return;
-        o.items.forEach(it => {
+        ruleItems(o).forEach(it => {
           const pid = Number(it.productId||it.pid);
           const ep = (r.mixEqProds||[]).find(x => x.productId === pid);
           if (ep) appUnits += Number(it.qty) * (Number(ep.factor)||1);
@@ -91,7 +105,7 @@ function calcBonusProgress(cid, r, extraOrd) {
         let qty = 0;
         orders.forEach(o => {
           if (!orderPassesFilter(o)) return;
-          o.items.forEach(it => { if (Number(it.productId||it.pid) === ep.productId) qty += Number(it.qty); });
+          ruleItems(o).forEach(it => { if (Number(it.productId||it.pid) === ep.productId) qty += Number(it.qty); });
         });
         const prod = S.products.find(x=>x.id===ep.productId);
         const equiv = Math.round(qty * (Number(ep.factor)||1) * 100) / 100;
@@ -109,7 +123,7 @@ function calcBonusProgress(cid, r, extraOrd) {
       let qty = 0;
       orders.forEach(o => {
         if (!orderPassesFilter(o)) return;
-        o.items.forEach(it => { if (Number(it.productId||it.pid) === ep.productId) qty += Number(it.qty); });
+        ruleItems(o).forEach(it => { if (Number(it.productId||it.pid) === ep.productId) qty += Number(it.qty); });
       });
       const prod = S.products.find(x=>x.id===ep.productId);
       const equiv = Math.round(qty * (Number(ep.factor)||1) * 100) / 100;
@@ -125,7 +139,7 @@ function calcBonusProgress(cid, r, extraOrd) {
       let qty = 0;
       orders.forEach(o => {
         if (!orderPassesFilter(o)) return;
-        o.items.forEach(it => { if (Number(it.productId||it.pid) === pid) qty += Number(it.qty); });
+        ruleItems(o).forEach(it => { if (Number(it.productId||it.pid) === pid) qty += Number(it.qty); });
       });
       const prod = S.products.find(x=>x.id===pid);
       totalPool += qty;
@@ -139,7 +153,7 @@ function calcBonusProgress(cid, r, extraOrd) {
       let appUnits = 0;
       orders.forEach(o => {
         if (!orderPassesFilter(o)) return;
-        o.items.forEach(it => {
+        ruleItems(o).forEach(it => {
           if (Number(it.productId||it.pid) === Number(t.productId)) appUnits += Number(it.qty);
         });
       });
@@ -2070,3 +2084,222 @@ function sendBonusOrder(cid, ri) {
   }, 300);
 }
 
+
+
+// ═══════════════════════════════════════════════════════════════════
+//  🎁 AGREGAR BONIFICACIÓN A UN PEDIDO (desde la regla)
+//  - Sirve para recuperar un pedido al que se le dijo "No agregar".
+//  - Permite que, por excepción, un producto que NO está en la regla
+//    cuente para la meta en ESE pedido ("cuenta como" otro producto).
+//  - Permite cambiar / agregar los productos que se regalan.
+// ═══════════════════════════════════════════════════════════════════
+
+// Productos que la regla usa para contar la meta
+function bonusRuleCountProducts(r) {
+  const ids = new Set();
+  (r.mixIndTargets||[]).forEach(t => ids.add(Number(t.productId)));
+  (r.mixPoolProds||[]).forEach(p => ids.add(Number(p)));
+  (r.mixEqProds||[]).forEach(e => ids.add(Number(e.productId)));
+  (r.targets||[]).forEach(t => ids.add(Number(t.productId)));
+  (r.poolProds||[]).forEach(p => ids.add(Number(p)));
+  (r.poolEqProds||[]).forEach(e => ids.add(Number(e.productId)));
+  return [...ids].filter(Boolean);
+}
+
+function _rtoOrderLabel(o) {
+  const items = (o.items||[]).map(it => { const p = S.products.find(x=>x.id===Number(it.productId||it.pid)); return (p?p.name:'?') + ' ×' + it.qty; }).join(', ');
+  return items.length > 70 ? items.slice(0,67) + '…' : items;
+}
+
+// Paso 1: elegir el pedido
+function openBonusToOrder(cid, ri) {
+  cid = Number(cid); ri = Number(ri);
+  const r = (S.bonuses?.[cid] || S.bonuses?.[String(cid)] || [])[ri];
+  if (!r) { toast('No se encontró la regla', '#ef4444'); return; }
+  const incl = [cid, ...(r.extraClientIds||[]).map(Number)];
+  const ords = S.orders.filter(o => incl.includes(Number(o.clientId)) && !o.cancelled && (o.status==='Confirmado' || o.status==='Concluido'))
+    .sort((a,b) => (ordDateTs(b) - ordDateTs(a)) || (b.id - a.id)).slice(0, 60);
+  window._rto = { cid, ri, oid: null };
+  const rows = ords.map(o => {
+    const declined = (o.bonusDeclined||[]).includes(ri);
+    const has = (o.bonusLines||[]).length > 0;
+    const exc = (o.bonusCountAs||[]).some(e => Number(e.cid)===cid && Number(e.ri)===ri);
+    const cli = S.clients.find(c => c.id === Number(o.clientId));
+    return `<div onclick="rtoPick(${o.id})" style="background:#0d0f18;border:1px solid #2a3050;border-radius:9px;padding:8px 10px;margin-bottom:6px;cursor:pointer">
+      <div style="display:flex;justify-content:space-between;gap:6px;font-size:12px;color:#f1f5f9;font-weight:700">
+        <span>${(cli&&incl.length>1)?cli.name+' · ':''}${o.quote?'Cot. '+o.quote:'Pedido #'+o.id}</span>
+        <span style="color:#94a3b8;font-weight:400">${(o.date||'').split(',')[0]}</span>
+      </div>
+      <div style="font-size:11px;color:#94a3b8;margin:2px 0 4px">${_rtoOrderLabel(o)}</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        <span style="font-size:10px;background:#1e2333;color:#94a3b8;border-radius:4px;padding:1px 6px">${o.status}</span>
+        ${declined?'<span style="font-size:10px;background:#3b1a1a;color:#f87171;border-radius:4px;padding:1px 6px">🚫 rechazada</span>':''}
+        ${has?'<span style="font-size:10px;background:#052e16;color:#4ade80;border-radius:4px;padding:1px 6px">🎁 ya tiene bonificación</span>':''}
+        ${exc?'<span style="font-size:10px;background:#2a1f45;color:#c4b5fd;border-radius:4px;padding:1px 6px">✳ con excepción</span>':''}
+      </div></div>`;
+  }).join('') || '<div style="padding:14px;text-align:center;font-size:12px;color:#64748b">No hay pedidos Confirmados o Concluidos para esta regla.</div>';
+  document.getElementById('bonus-modal-body').innerHTML = `
+    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🎁 Agregar a un pedido</div>
+    <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">${r.name||'Regla de bonificación'} · elige el pedido (solo Confirmados o Concluidos)</div>
+    <div style="max-height:60vh;overflow-y:auto">${rows}</div>
+    <button onclick="closeBonusModal()" style="width:100%;margin-top:8px;padding:10px;border-radius:9px;border:1px solid #475569;background:transparent;color:#f1f5f9;font-weight:700;cursor:pointer;font-size:13px">Cerrar</button>`;
+  document.getElementById('bonus-modal').style.display = 'flex';
+}
+
+function _rtoRowHtml(ordCid, bi) {
+  const pOpts = S.products.map(p => `<option value="${p.id}" ${p.id===Number(bi.productId)?'selected':''}>${p.name}</option>`).join('');
+  const p0 = S.products.find(x => x.id === Number(bi.productId));
+  const pr = bi.price != null ? bi.price : cliPrice(ordCid, Number(bi.productId), p0 ? (p0.basePrice||0) : 0);
+  return `<div class="ba-row rto-row" style="background:#0d1f0d;border:1px solid #1a3a1a;border-radius:8px;padding:6px;margin-bottom:6px">
+    <div style="display:grid;grid-template-columns:1fr 45px 70px 24px;gap:4px;align-items:center;margin-bottom:4px">
+      <select class="ba-pid" onchange="baProdChanged(this)" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;min-width:0">${pOpts}</select>
+      <input type="number" class="ba-qty" value="${bi.qty||1}" min="1" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
+      <input type="number" class="ba-price" value="${pr}" min="0" step="0.01" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
+      <button onclick="this.closest('.rto-row').remove()" style="background:none;border:none;color:#ef4444;font-size:15px;cursor:pointer;padding:0">✕</button>
+    </div>
+    <div class="ba-spec-wrap" style="margin-bottom:4px">${baSpecSelectHtml(Number(bi.productId), bi.specId)}</div>
+    <input class="ba-comment" value="${bi.comment||''}" placeholder="Comentario (opcional)" style="width:100%;background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px 8px;font-size:11px"/>
+  </div>`;
+}
+
+// Paso 2: configurar excepciones y bonificación del pedido elegido
+function rtoPick(oid) {
+  const { cid, ri } = window._rto || {};
+  const r = (S.bonuses?.[cid] || [])[ri];
+  const ord = S.orders.find(o => o.id === Number(oid));
+  if (!r || !ord) return;
+  window._rto.oid = ord.id;
+  window._baCid = Number(ord.clientId);
+  const counted = bonusRuleCountProducts(r);
+  // Productos del pedido que NO cuentan en la regla (agrupados)
+  const grouped = {};
+  (ord.items||[]).forEach(it => { const pid = Number(it.productId||it.pid); if (!grouped[pid]) grouped[pid] = 0; grouped[pid] += Number(it.qty); });
+  const outside = Object.keys(grouped).map(Number).filter(pid => !counted.includes(pid));
+  const prev = (ord.bonusCountAs||[]).filter(e => Number(e.cid)===cid && Number(e.ri)===ri);
+  const asOpts = sel => `<option value="">No cuenta</option>` + counted.map(pid => { const p = S.products.find(x=>x.id===pid); return `<option value="${pid}" ${Number(sel)===pid?'selected':''}>Cuenta como: ${p?p.name:pid}</option>`; }).join('');
+  const exRows = outside.map(pid => {
+    const p = S.products.find(x=>x.id===pid); const e = prev.find(x => Number(x.productId)===pid) || {};
+    return `<div class="rto-ex" data-pid="${pid}" style="background:#0d0f18;border:1px solid #2a3050;border-radius:8px;padding:6px;margin-bottom:5px">
+      <div style="font-size:12px;color:#f1f5f9;margin-bottom:4px"><strong>${p?p.name:pid}</strong> <span style="color:#94a3b8">· ${grouped[pid]} en este pedido</span></div>
+      <div style="display:flex;gap:5px;align-items:center">
+        <select class="rto-as" onchange="rtoRecalc()" style="flex:1;min-width:0;background:#161929;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:5px;font-size:11px">${asOpts(e.asProductId)}</select>
+        <span style="font-size:11px;color:#94a3b8">×</span>
+        <input type="number" class="rto-factor" value="${e.factor||1}" min="0.01" step="0.01" onchange="rtoRecalc()" oninput="rtoRecalc()" style="width:58px;background:#161929;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:5px;font-size:11px"/>
+      </div></div>`;
+  }).join('');
+  const baseRows = (r.bonusItems||[]).map(bi => {
+    const p = S.products.find(x=>x.id===Number(bi.productId));
+    let specId = bi.specId || null;
+    if (!specId && p) { const act = activeSpecsFor(p, ord.clientId); if (act.length === 1) specId = act[0].id; }
+    return _rtoRowHtml(Number(ord.clientId), { productId: bi.productId, qty: bi.qty, specId, comment: bi.comment });
+  }).join('');
+  const cli = S.clients.find(c => c.id === Number(ord.clientId));
+  document.getElementById('bonus-modal-body').innerHTML = `
+    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🎁 Bonificación en el pedido</div>
+    <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">${r.name||'Regla'} · ${cli?cli.name+' · ':''}${ord.quote?'Cot. '+ord.quote:'#'+ord.id} · ${(ord.date||'').split(',')[0]}</div>
+    ${(ord.bonusDeclined||[]).includes(ri)?'<div style="font-size:11px;color:#f87171;background:#3b1a1a;border-radius:7px;padding:6px 8px;margin-bottom:8px">🚫 En este pedido se rechazó la bonificación. Al guardar, sus unidades vuelven a contar para la meta.</div>':''}
+    <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">UNIDADES QUE CUENTAN PARA LA META POR EXCEPCIÓN</div>
+    ${exRows ? `<div style="font-size:10px;color:#64748b;margin-bottom:5px">Productos de este pedido que no están en la regla. Elige con cuál cuentan (solo en este pedido).</div>${exRows}` : '<div style="font-size:11px;color:#64748b;margin-bottom:6px">Todos los productos de este pedido ya cuentan para la regla.</div>'}
+    <div id="rto-status" style="font-size:11px;font-weight:700;margin:6px 0 10px"></div>
+    <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">PRODUCTOS A BONIFICAR EN ESTE PEDIDO <span style="font-weight:400;color:#64748b">(producto · cant. · precio)</span></div>
+    <div id="rto-rows">${baseRows}</div>
+    <button onclick="rtoAddRow()" style="width:100%;padding:7px;border-radius:8px;border:1px dashed #10b981;background:transparent;color:#10b981;font-size:12px;font-weight:700;cursor:pointer;margin-bottom:10px">➕ Agregar otro producto</button>
+    <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;background:#0d0f18;border:1px solid #2a3050;border-radius:8px;margin-bottom:10px">
+      <input type="checkbox" id="rto-goal" onchange="window._rto.touched=true" style="width:17px;height:17px;margin-top:1px;accent-color:#10b981"/>
+      <span style="font-size:12px;color:#f1f5f9">Cuenta como cumplimiento de meta <span style="color:#94a3b8">(reinicia el período). Desmárcalo si es una bonificación de excepción.</span></span>
+    </label>
+    <div style="display:flex;gap:8px">
+      <button onclick="openBonusToOrder(${cid},${ri})" style="flex:1;padding:10px;border-radius:9px;border:1px solid #475569;background:transparent;color:#f1f5f9;font-weight:700;cursor:pointer;font-size:13px">← Atrás</button>
+      <button onclick="rtoSave()" style="flex:1;padding:10px;border-radius:9px;border:none;background:#10b981;color:#fff;font-weight:800;cursor:pointer;font-size:13px">✓ Guardar</button>
+    </div>`;
+  window._rto.touched = false;
+  rtoRecalc();
+}
+
+function _rtoDraft() {
+  const out = [];
+  document.querySelectorAll('#bonus-modal-body .rto-ex').forEach(el => {
+    const as = Number(el.querySelector('.rto-as').value);
+    if (!as) return;
+    out.push({ cid: window._rto.cid, ri: window._rto.ri, productId: Number(el.dataset.pid), asProductId: as, factor: Number(el.querySelector('.rto-factor').value) || 1 });
+  });
+  return out;
+}
+
+// ¿La meta queda cumplida con las excepciones elegidas (y sin la marca de rechazado)?
+function rtoRecalc() {
+  const { cid, ri, oid } = window._rto || {};
+  const r = (S.bonuses?.[cid] || [])[ri]; const ord = S.orders.find(o => o.id === oid);
+  const el = document.getElementById('rto-status'); if (!r || !ord || !el) return;
+  const tmp = { ...ord, bonusDeclined: (ord.bonusDeclined||[]).filter(x => x !== ri),
+    bonusCountAs: (ord.bonusCountAs||[]).filter(e => !(Number(e.cid)===cid && Number(e.ri)===ri)).concat(_rtoDraft()) };
+  const saved = S.orders;
+  let complete = false;
+  try { S.orders = saved.map(o => o.id === ord.id ? tmp : o); complete = isBonusComplete(cid, r); } finally { S.orders = saved; }
+  el.innerHTML = complete ? '<span style="color:#10b981">✅ Con estas unidades la meta queda cumplida</span>' : '<span style="color:#f59e0b">⏳ Con estas unidades la meta aún no se cumple</span>';
+  const chk = document.getElementById('rto-goal');
+  if (chk && !window._rto.touched) chk.checked = complete;
+}
+
+function rtoAddRow() {
+  const ord = S.orders.find(o => o.id === window._rto.oid); if (!ord) return;
+  const first = S.products[0]; if (!first) return;
+  const wrap = document.getElementById('rto-rows');
+  const d = document.createElement('div');
+  d.innerHTML = _rtoRowHtml(Number(ord.clientId), { productId: first.id, qty: 1, specId: null });
+  wrap.appendChild(d.firstElementChild);
+}
+
+function rtoSave() {
+  const { cid, ri, oid } = window._rto || {};
+  const r = (S.bonuses?.[cid] || [])[ri]; const ord = S.orders.find(o => o.id === oid);
+  if (!r || !ord) return;
+  const rows = [...document.querySelectorAll('#rto-rows .rto-row')];
+  const goal = !!document.getElementById('rto-goal')?.checked;
+  const sinEspec = rows.filter(row => !row.querySelector('.ba-spec')?.value);
+  if (sinEspec.length) {
+    const nombres = sinEspec.map(row => { const pp = S.products.find(x=>x.id===Number(row.querySelector('.ba-pid')?.value)); return pp ? pp.name : ''; }).join(', ');
+    toast('Elige la especificación de: ' + nombres, '#f59e0b'); return;
+  }
+  if (goal && !rows.length) { toast('Agrega al menos un producto a bonificar', '#f59e0b'); return; }
+  const draft = _rtoDraft();
+  // 1) Excepciones de conteo (reemplazan las anteriores de esta regla en este pedido)
+  ord.bonusCountAs = (ord.bonusCountAs||[]).filter(e => !(Number(e.cid)===cid && Number(e.ri)===ri)).concat(draft);
+  if (!ord.bonusCountAs.length) delete ord.bonusCountAs;
+  // 2) Si estaba rechazada, vuelve a contar
+  if ((draft.length || goal) && (ord.bonusDeclined||[]).includes(ri)) {
+    ord.bonusDeclined = ord.bonusDeclined.filter(x => x !== ri);
+    if (!ord.bonusDeclined.length) delete ord.bonusDeclined;
+  }
+  // 3) Productos a bonificar
+  const delivered = [];
+  if (!ord.bonusLines) ord.bonusLines = [];
+  rows.forEach(row => {
+    const pid = Number(row.querySelector('.ba-pid').value);
+    const qty = Number(row.querySelector('.ba-qty').value) || 1;
+    const prRaw = row.querySelector('.ba-price').value;
+    const pr = prRaw !== '' ? Number(prRaw) : cliPrice(Number(ord.clientId), pid, S.products.find(x=>x.id===pid)?.basePrice||0);
+    const comment = row.querySelector('.ba-comment').value.trim();
+    const p = S.products.find(x=>x.id===pid);
+    const specId = Number(row.querySelector('.ba-spec').value);
+    const spec = p ? (ensureProductSpecs(p), p.specs.find(s => String(s.id)===String(specId))) : null;
+    const line = { productId: pid, qty, price: pr, ruleName: comment || r.name || '' };
+    if (goal) line.fromRuleId = ri; else line.exceptional = true;
+    if (spec) { line.specId = spec.id; line.specLabel = spec.label; line.specWeightKg = spec.weightKg; line.specUnitSize = spec.unitSize; }
+    ord.bonusLines.push(line);
+    delivered.push({ productId: pid, qty, price: pr });
+  });
+  if (!ord.bonusLines.length) delete ord.bonusLines;
+  // 4) Cumplimiento de meta: reinicia el período
+  if (goal) {
+    resetBonusRule(r, ord.id, ord.date);
+    if (r.history && r.history.length) r.history[r.history.length - 1].deliveredItems = delivered;
+  }
+  save();
+  closeBonusModal();
+  toast(goal ? '🎁 Bonificación agregada — nuevo período iniciado' : (rows.length ? '🎁 Bonificación de excepción agregada' : '✅ Excepción guardada'), '#10b981');
+  if (!window._cliOpen) window._cliOpen = {};
+  window._cliOpen[cid] = true;
+  try { renderClients(); } catch(e) {}
+  try { if (typeof renderList === 'function') renderList(); } catch(e) {}
+}

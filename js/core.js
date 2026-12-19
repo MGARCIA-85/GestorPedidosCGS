@@ -641,7 +641,14 @@ function bonusAlertConfirm() {
   if (window._bonusAlertConfirmCb && window._bonusAlertConfirmCb() === false) return;
   window._bonusAlertConfirmCb=null; window._bonusAlertCancelCb=null;
 }
-function bonusAlertCancel()  { if (window._bonusAlertCancelCb)  window._bonusAlertCancelCb();  window._bonusAlertConfirmCb=null; window._bonusAlertCancelCb=null; }
+function bonusAlertCancel() {
+  // Pide confirmación: "No agregar" hace que las unidades de este pedido dejen de contar para la meta
+  const cb = window._bonusAlertCancelCb;
+  askConfirm('¿No agregar la bonificación?', 'Las unidades de este pedido dejarán de contar para la meta. Si fue un error, lo recuperas con el botón 🎁 Agregar a un pedido.', () => {
+    if (cb) cb();
+    window._bonusAlertConfirmCb = null; window._bonusAlertCancelCb = null;
+  }, 'Sí, no agregar', '#f59e0b', '🎁');
+}
 
 
 
