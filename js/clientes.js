@@ -775,13 +775,16 @@ ${(()=>{
       <button class="bg" style="font-size:11px;padding:5px 12px" onclick="addBonusRule(${c.id})">+ Nueva regla</button>
     </div>
   </div>`;
-  const rulesHtml = rulesWithOwner.map((_rw,ri) => {
+  const finCards = [];
+  const rulesHtml = rulesWithOwner.map((_rw,_ri) => {
     const r = _rw.r;
     const ownerCid = _rw.ownerCid;
+    const ri = (S.bonuses[ownerCid]||[]).indexOf(r);   // posición real de la regla en su dueño
+    if (r.finished) { finCards.push(finishedRuleCardHtml(ownerCid, ri, r, Number(ownerCid) !== Number(c.id))); return ''; }
     const isSharedFromOther = Number(ownerCid) !== Number(c.id);
     const ownerCli = isSharedFromOther ? S.clients.find(x=>x.id===ownerCid) : null;
     const progress = calcBonusProgress(ownerCid, r);
-    const complete = !r.inactive && isBonusComplete(ownerCid, r);
+    const complete = !r.inactive && !r.finished && isBonusComplete(ownerCid, r);
     const readyBadge = complete ? `<span style="font-size:10px;background:#052e16;color:#10b981;padding:2px 7px;border-radius:8px;font-weight:700">🎁 Lista!</span>` : '';
     // Descripción de productos a acumular
     let accumDesc = '';
@@ -835,12 +838,13 @@ ${(()=>{
       </div>
       ${bars}
       <button onclick="openIncludeOrder(${ownerCid},${ri})" style="width:100%;background:#1e293b;border:1px solid #f59e0b;border-radius:6px;color:#fbbf24;padding:7px;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🔁 Incluir o excluir pedidos / productos</button>
+      <button onclick="finishBonusRule(${ownerCid},${ri})" style="width:100%;background:#1e293b;border:1px solid #d97706;border-radius:6px;color:#fbbf24;padding:7px;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🏁 Finalizar regla</button>
       ${complete?`<button onclick="sendBonusOrder(${ownerCid},${ri})" style="width:100%;background:#052e16;border:1px solid #10b981;border-radius:6px;color:#10b981;padding:8px;font-size:12px;font-weight:700;cursor:pointer;margin-top:6px">🎁 Enviar bonificación</button><button onclick="deliverBonus(${ownerCid},${ri})" style="width:100%;background:#1e293b;border:1px solid #64748b;border-radius:6px;color:#94a3b8;padding:6px;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🔄 Reiniciar</button>`:''}
     </div>`;
   }).join('');
   return `<div style="margin-top:10px;border-top:1px solid #2a3050;padding-top:10px">
     <div onclick="toggleCliSec('csb-${c.id}')" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;padding:2px 0;margin-bottom:4px">
-      <span style="font-size:11px;color:#4ade80;font-weight:700">🎁 BONIFICACIONES (${rules.length})</span>
+      <span style="font-size:11px;color:#4ade80;font-weight:700">🎁 BONIFICACIONES (${rules.length-finCards.length})</span>
       <span style="color:#64748b;font-size:11px">▼</span>
     </div>
     <div id="csb-${c.id}" style="display:${(window._cliSecOpen&&window._cliSecOpen['csb-'+c.id])?'block':'none'}">
@@ -851,6 +855,7 @@ ${(()=>{
         <button class="bg" style="font-size:11px;padding:4px 10px" onclick="addBonusRule(${c.id})">+ Nueva regla</button>
       </div>
       ${rulesHtml}
+      ${finCards.length?`<div onclick="toggleFinRules(${c.id})" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;padding:6px 2px;margin-top:6px;border-top:1px dashed #2a3050"><span style="font-size:11px;color:#94a3b8;font-weight:700">🏁 Reglas concluidas (${finCards.length})</span><span style="color:#64748b;font-size:11px">▼</span></div><div id="csbf-${c.id}" style="display:${(window._finOpen&&window._finOpen[c.id])?'block':'none'}">${finCards.join('')}</div>`:''}
     </div>
   </div>`;
 })()}

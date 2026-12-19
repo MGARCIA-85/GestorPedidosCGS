@@ -49,6 +49,7 @@ function calcBonusProgress(cid, r, extraOrd, opt) {
   // Convierte fecha del pedido a timestamp usando el ID del pedido como proxy de orden
   // El ID es autoincremental, así que pedidos más nuevos tienen ID mayor
   function orderPassesFilter(o) {
+    if (r.finishedDate) { const _dp = (o.date||'').split(',')[0].trim().split('/'); if (_dp.length >= 3) { const _ds = `${_dp[2].trim()}-${String(_dp[1]).padStart(2,'0')}-${String(_dp[0]).padStart(2,'0')}`; if (_ds > r.finishedDate) return false; } }
     // Pedido que se incluyó a mano en el período vigente: cuenta sin importar fechas
     if (ruleIdx >= 0 && (o.bonusIncluded||[]).some(e => Number(e.cid)===Number(cid) && Number(e.ri)===ruleIdx && Number(e.resets)===_histLen)) return true;
     const parts = (o.date||'').split('/');
@@ -549,6 +550,7 @@ function saveBonusRule(cid, ri) {
     if (old && old._cycleCount)  rule._cycleCount  = old._cycleCount;
     if (old && old.history)      rule.history      = old.history;
     if (old && old.inactive)     rule.inactive     = old.inactive;
+    if (old && old.finished) { rule.finished = old.finished; rule.finishedDate = old.finishedDate; rule.finishedProgress = old.finishedProgress; }
     if (old && old.vigenciaStart && !vigenciaStart) rule.vigenciaStart = old.vigenciaStart;
     if (old && old.vigenciaEnd   && !vigenciaEnd)   rule.vigenciaEnd   = old.vigenciaEnd;
     S.bonuses[cid][ri] = rule;
@@ -591,16 +593,21 @@ function showBonusReport(cid) {
     // Agrupar consumo por mes para cada producto
     const startDateStr = r.startDate || '2000-01-01';
     const endDateStr   = r.endDate || r.deadline || '2099-12-31';
+    const _repRi = bonusRealRi(ownerCid, r);
+    const _repEnd = (r.finishedDate && r.finishedDate < endDateStr) ? r.finishedDate : endDateStr;
     const orders = S.orders.filter(o =>
       _includedCidsRep.includes(Number(o.clientId)) &&
-      (o.status === 'Confirmado' || o.status === 'Concluido')
+      (o.status === 'Confirmado' || o.status === 'Concluido') &&
+      !(o.bonusDeclined || []).includes(_repRi)
     ).filter(o => {
       const parts = (o.date||'').split('/');
       if (parts.length < 3) return false;
       const d = parseInt(parts[0]), m = parseInt(parts[1]), y = parseInt(parts[2]);
       const ds = `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-      return ds >= startDateStr && ds <= endDateStr;
-    });
+      if (r.finishedDate && ds > r.finishedDate) return false;
+      if ((o.bonusIncluded||[]).some(e => Number(e.cid)===Number(ownerCid) && Number(e.ri)===_repRi)) return true;
+      return ds >= startDateStr && ds <= _repEnd;
+    }).map(o => Object.assign({}, o, { items: bonusCountItems(o, ownerCid, _repRi) }));
 
     // Construir meses del período
     const monthNames = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
@@ -809,6 +816,7 @@ function showBonusReport(cid) {
     return `<div style="margin-bottom:20px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden">
       <div style="background:#1e3a8a;padding:10px 14px">
         <div style="font-weight:800;font-size:15px;color:#fff">${r.name||'Sin nombre'}</div>
+        ${r.finished ? `<div style="font-size:11px;color:#fde68a;margin-top:2px;font-weight:700">🏁 Concluida el ${fmtDDMMYYYY(r.finishedDate)}</div>` : ''}
         ${startDate||endDate ? `<div style="font-size:11px;color:#93c5fd;margin-top:2px">Período: ${startDate?fmtDDMMYYYY(startDate):'—'} → ${endDate?fmtDDMMYYYY(endDate):'—'}</div>` : ''}
         ${bonifItems ? `<div style="font-size:11px;color:#6ee7b7;margin-top:2px">🎁 Bonificación: ${bonifItems}</div>` : ''}
       </div>
@@ -1251,6 +1259,7 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
   // Construir secciones por regla
   const sectionsHtml = rulesWithOwnerRep.map(({rule, ownerCid: _ruleOwnerCid}, ruleIndex) => {
     const ruleProds = getRuleProds(rule);
+    const realRi = bonusRealRi(_ruleOwnerCid, rule);
 
     // Usamos siempre el dueño REAL de la regla (más sus clientes adicionales si tiene),
     // sin importar desde la ficha de qué cliente se esté viendo este reporte.
@@ -1267,9 +1276,13 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
     // qué rango de fechas se esté consultando en este reporte.
     const vigOrders = ruleOrders.filter(o => {
       const ds = toYMD(o.date);
-      if (ds < vigStart || ds > vigEnd) return false;
-      // Incluir si tiene productos de la meta
-      const tieneMetaProds = o.items.some(it => ruleProds.includes(Number(it.productId||it.pid)));
+      if (rule.finishedDate && ds > rule.finishedDate) return false;
+      const _tieneBonifPropia = o.bonusLines && o.bonusLines.some(bl => Number(bl.fromRuleId) === Number(ruleIndex));
+      if ((o.bonusDeclined||[]).includes(realRi) && !_tieneBonifPropia) return false;   // pedido excluido de la regla
+      const _incManual = (o.bonusIncluded||[]).some(e => Number(e.cid)===Number(_ruleOwnerCid) && Number(e.ri)===realRi);
+      if (!_incManual && (ds < vigStart || ds > vigEnd)) return false;
+      // Incluir si tiene líneas que cuentan para la meta (o excepciones)
+      const tieneMetaProds = _incOrderContributes(_ruleOwnerCid, realRi, o);
       // O si la bonificación fue generada específicamente con el botón "Enviar bonificación" de ESTA regla
       const tieneBonifDeEstaRegla = o.bonusLines && o.bonusLines.length &&
         o.bonusLines.some(bl => Number(bl.fromRuleId) === Number(ruleIndex));
@@ -1316,15 +1329,14 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
 
       const prodTotals = {};
       g.orders.forEach(o => {
-        o.items.forEach(it => {
-          const pid = Number(it.productId||it.pid);
-          if (!ruleProds.includes(pid)) return;
-          const p = S.products.find(x=>x.id===pid);
-          if (!prodTotals[pid]) prodTotals[pid] = { name:p?p.name:'—', qty:0, orders:[] };
-          prodTotals[pid].qty += Number(it.qty);
-          const existing = prodTotals[pid].orders.find(x=>x.oid===o.id);
-          if (existing) existing.qty += Number(it.qty);
-          else prodTotals[pid].orders.push({ oid:o.id, date:o.date, oc:o.oc||'', qty:Number(it.qty) });
+        bonusShowLines(o, _ruleOwnerCid, realRi, ruleProds).forEach(ln => {
+          const key = (ln.exception ? 'x' : '') + ln.pid;
+          const p = S.products.find(x=>x.id===ln.pid);
+          if (!prodTotals[key]) prodTotals[key] = { name:p?p.name:'—', qty:0, orders:[], exception: ln.exception };
+          prodTotals[key].qty += ln.qty;
+          const existing = prodTotals[key].orders.find(x=>x.oid===o.id);
+          if (existing) existing.qty += ln.qty;
+          else prodTotals[key].orders.push({ oid:o.id, date:o.date, oc:o.oc||'', qty:ln.qty });
         });
       });
 
@@ -1336,7 +1348,7 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
           </tr>`
         ).join('');
         return `<div style="margin-bottom:8px;padding:8px;background:#f8fafc;border-radius:6px;border-left:3px solid #64748b">
-          <div style="font-weight:700;font-size:12px;color:#1e293b;margin-bottom:4px">${pt.name}</div>
+          <div style="font-weight:700;font-size:12px;color:#1e293b;margin-bottom:4px">${pt.name}${pt.exception ? ' <span style="font-size:10px;font-weight:700;color:#7c3aed;background:#ede9fe;border-radius:4px;padding:1px 6px;margin-left:4px">(incluido por excepción)</span>' : ''}</div>
           <table style="width:100%;border-collapse:collapse">
             ${rows}
             <tr style="border-top:1px solid #e2e8f0">
@@ -1387,7 +1399,7 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
             let totalEq = 0;
             const prodQtys = eqProds.map(ep => {
               let qty = 0;
-              g.orders.forEach(o => o.items.forEach(it => {
+              g.orders.forEach(o => bonusCountItems(o, _ruleOwnerCid, realRi).forEach(it => {
                 if (Number(it.productId||it.pid)===Number(ep.productId)) qty+=Number(it.qty);
               }));
               const p2 = S.products.find(x=>x.id===Number(ep.productId));
@@ -1428,7 +1440,7 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
             let totalPool = 0;
             const prodQtys = poolPids.map(pid => {
               let qty = 0;
-              g.orders.forEach(o => o.items.forEach(it => {
+              g.orders.forEach(o => bonusCountItems(o, _ruleOwnerCid, realRi).forEach(it => {
                 if (Number(it.productId||it.pid)===pid) qty+=Number(it.qty);
               }));
               const p2 = S.products.find(x=>x.id===pid);
@@ -1479,7 +1491,7 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
 
           // Individual
           let logro = 0;
-          g.orders.forEach(o => o.items.forEach(it => {
+          g.orders.forEach(o => bonusCountItems(o, _ruleOwnerCid, realRi).forEach(it => {
             const pid = Number(it.productId||it.pid);
             if (pid===Number(t.productId)) logro+=Number(it.qty);
           }));
@@ -1516,8 +1528,8 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
       }
       const headerBg  = isCurrent ? '#fef9c3' : '#dbeafe';
       const headerCol = isCurrent ? '#854d0e' : '#1d4ed8';
-      const label     = isCurrent ? `En curso — ${startDate} → ...` : `Entrega #${entregaNum} — ${startDate} → ${endDate}`;
-      const badge     = isCurrent ? '⏳' : '✅';
+      const label     = isCurrent ? (rule.finished ? `Avance al concluir — ${startDate} → ${fmtD(rule.finishedDate)}` : `En curso — ${startDate} → ...`) : `Entrega #${entregaNum} — ${startDate} → ${endDate}`;
+      const badge     = isCurrent ? (rule.finished ? '🏁' : '⏳') : '✅';
 
       // Barra de progreso para período en curso
       let cursoBarHtml = '';
@@ -1559,7 +1571,7 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
               let totalEq = 0;
               const prodQtys = eqProds.map(ep => {
                 let qty = 0;
-                g.orders.forEach(o => o.items.forEach(it => {
+                g.orders.forEach(o => bonusCountItems(o, _ruleOwnerCid, realRi).forEach(it => {
                   if (Number(it.productId||it.pid)===Number(ep.productId)) qty+=Number(it.qty);
                 }));
                 const p2 = S.products.find(x=>x.id===Number(ep.productId));
@@ -1592,7 +1604,7 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
             }
 
             let logro = 0;
-            g.orders.forEach(o => o.items.forEach(it => {
+            g.orders.forEach(o => bonusCountItems(o, _ruleOwnerCid, realRi).forEach(it => {
               const pid = Number(it.productId||it.pid);
               if (t.isPool) { if((t.poolProds||[]).includes(pid)) logro+=Number(it.qty); }
               else { if(pid===Number(t.productId)) logro+=Number(it.qty); }
@@ -1643,7 +1655,8 @@ function generateBonusHistoryReport(cid, fromStr, toStr) {
     const vigs = rule.vigenciaStart ? `Vigencia: ${fmtD(rule.vigenciaStart)} → ${rule.vigenciaEnd?fmtD(rule.vigenciaEnd):'activa'}` : '';
     return `<div style="margin-bottom:20px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden">
       <div style="background:#1e3a8a;padding:10px 14px">
-        <div style="font-weight:800;font-size:14px;color:#fff">${rule.name||'Sin nombre'}${rule.inactive?' (inactiva)':''}</div>
+        <div style="font-weight:800;font-size:14px;color:#fff">${rule.name||'Sin nombre'}${rule.inactive?' (inactiva)':''}${rule.finished?' 🏁 CONCLUIDA':' · activa'}</div>
+        ${rule.finished?`<div style="font-size:11px;color:#fde68a;margin-top:2px;font-weight:700">Concluida el ${fmtD(rule.finishedDate)}</div>`:''}
         ${vigs?`<div style="font-size:11px;color:#93c5fd;margin-top:2px">\uD83D\uDCC5 ${vigs}</div>`:''}
         <div style="font-size:11px;color:#93c5fd;margin-top:2px">${groups.filter(g=>g.bonusOrd).length} entrega(s)</div>
       </div>
@@ -1869,7 +1882,7 @@ function checkBonusAlert(cid, oid, onDone, extraOrd) {
   const rules = S.bonuses[cid];
   const declined = extraOrd?.bonusDeclined || [];
   const triggered = rules.map((r,ri)=>({r,ri})).filter(({r,ri})=>
-    !r.inactive &&
+    !r.inactive && !r.finished &&
     !declined.includes(ri) &&
     isBonusComplete(cid, r, extraOrd)
   );
@@ -2481,4 +2494,122 @@ function incDo(reverse, hi) {
     toast(msg, '#10b981');
     refresh();
   }
+}
+
+
+// ═══════════════════════════════════════════════════════════════════
+//  Ayudas para reportes (líneas excluidas y excepciones)
+// ═══════════════════════════════════════════════════════════════════
+function bonusRealRi(owner, r) { return (S.bonuses?.[owner] || S.bonuses?.[String(owner)] || []).indexOf(r); }
+
+// Líneas que cuentan para la meta: las reales no excluidas + las excepciones como el producto de la regla
+function bonusCountItems(o, owner, ri) {
+  const exl = _exclSet(o, owner, ri);
+  const ex = (o.bonusCountAs||[]).filter(e => Number(e.cid)===Number(owner) && Number(e.ri)===Number(ri));
+  const out = [];
+  (o.items||[]).forEach((it, i) => {
+    if (exl.has(i)) return;
+    out.push(it);
+    ex.forEach(e => {
+      const hit = (e.li != null) ? Number(e.li) === i : Number(it.productId||it.pid) === Number(e.productId);
+      if (hit) out.push({ productId: Number(e.asProductId), pid: Number(e.asProductId), qty: Number(it.qty) * (Number(e.factor)||1), _virtual: true });
+    });
+  });
+  return out;
+}
+
+// Líneas reales para mostrar en el reporte, con su nombre verdadero. exception=true si cuentan "como" otro producto
+function bonusShowLines(o, owner, ri, ruleProds) {
+  const exl = _exclSet(o, owner, ri);
+  const ex = (o.bonusCountAs||[]).filter(e => Number(e.cid)===Number(owner) && Number(e.ri)===Number(ri));
+  const out = [];
+  (o.items||[]).forEach((it, i) => {
+    if (exl.has(i)) return;
+    const pid = Number(it.productId||it.pid);
+    const isEx = ex.some(e => e.li != null ? Number(e.li) === i : Number(e.productId) === pid);
+    if (isEx) out.push({ pid, qty: Number(it.qty), exception: true });
+    else if (ruleProds.includes(pid)) out.push({ pid, qty: Number(it.qty), exception: false });
+  });
+  return out;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  🏁 FINALIZAR REGLA
+// ═══════════════════════════════════════════════════════════════════
+function finishBonusRule(cid, ri) {
+  cid = Number(cid); ri = Number(ri);
+  const r = _bonusRule(cid, ri); if (!r) return;
+  window._fin = { cid, ri };
+  const prog = calcBonusProgress(cid, r).filter(p => p.threshold && !p.isDetail);
+  const done = prog.length && prog.every(p => (p.app + p.manual) >= p.threshold);
+  const now = new Date(); const pad = n => String(n).padStart(2,'0');
+  const today = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+  document.getElementById('bonus-modal-body').innerHTML = `
+    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🏁 Finalizar regla</div>
+    <div style="font-size:12px;color:#f1f5f9;font-weight:700;margin-bottom:6px">${r.name||'Regla de bonificación'}</div>
+    <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">La regla dejará de contar pedidos y de generar avisos. Se guarda como <b>concluida</b> con todo su historial para los reportes.</div>
+    <div style="font-size:11px;color:#94a3b8;background:#0d0f18;border-radius:7px;padding:6px 8px;margin-bottom:8px">Avance actual: ${prog.map(p=>`${p.label}: <strong style="color:#f1f5f9">${p.app+p.manual}/${p.threshold}</strong>`).join(' · ') || '—'}</div>
+    ${done?'<div style="font-size:11px;color:#f59e0b;background:#2a1f00;border-radius:7px;padding:6px 8px;margin-bottom:8px">⚠️ Esta regla ya cumplió la meta y la bonificación no se ha entregado. Entrégala antes de finalizar.</div>':''}
+    <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">FECHA DE CIERRE</div>
+    <input type="date" id="fin-date" value="${today}" style="width:100%;box-sizing:border-box;background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:8px;padding:9px;font-size:13px;margin-bottom:4px"/>
+    <div style="font-size:10px;color:#64748b;margin-bottom:10px">Los pedidos después de esta fecha ya no cuentan para la regla.</div>
+    <div style="display:flex;gap:8px">
+      <button onclick="closeBonusModal()" style="flex:1;padding:10px;border-radius:9px;border:1px solid #475569;background:transparent;color:#f1f5f9;font-weight:700;cursor:pointer;font-size:13px">Cancelar</button>
+      <button onclick="finishBonusRuleDo()" style="flex:1;padding:10px;border-radius:9px;border:none;background:#d97706;color:#fff;font-weight:800;cursor:pointer;font-size:13px">🏁 Finalizar</button>
+    </div>`;
+  document.getElementById('bonus-modal').style.display = 'flex';
+}
+
+function finishBonusRuleDo() {
+  const { cid, ri } = window._fin || {};
+  const r = _bonusRule(cid, ri); if (!r) return;
+  const d = (document.getElementById('fin-date')||{}).value;
+  if (!d) { toast('Elige la fecha de cierre', '#f59e0b'); return; }
+  r.finished = true; r.finishedDate = d;
+  r.finishedProgress = calcBonusProgress(cid, r).filter(p => p.threshold && !p.isDetail).map(p => ({ label: p.label, total: p.app + p.manual, threshold: p.threshold }));
+  save(); closeBonusModal();
+  if (!window._cliOpen) window._cliOpen = {};
+  window._cliOpen[Number(cid)] = true;
+  toast('🏁 Regla finalizada — queda guardada en Reglas concluidas', '#10b981');
+  renderClients();
+}
+
+function reactivateBonusRule(cid, ri) {
+  const r = _bonusRule(Number(cid), Number(ri)); if (!r) return;
+  askConfirm('¿Reactivar la regla?', 'Volverá a contar pedidos y a dar avisos. Los pedidos posteriores a la fecha de cierre volverán a sumar.', () => {
+    delete r.finished; delete r.finishedDate; delete r.finishedProgress;
+    save();
+    if (!window._cliOpen) window._cliOpen = {};
+    window._cliOpen[Number(cid)] = true;
+    toast('↩️ Regla reactivada', '#10b981');
+    renderClients();
+  }, 'Reactivar', '#10b981', '↩️');
+}
+
+function toggleFinRules(cid) {
+  const el = document.getElementById('csbf-' + cid); if (!el) return;
+  const open = el.style.display === 'none';
+  el.style.display = open ? 'block' : 'none';
+  if (!window._finOpen) window._finOpen = {};
+  window._finOpen[cid] = open;
+}
+
+function finishedRuleCardHtml(ownerCid, ri, r, isShared) {
+  const bonusDesc = (r.bonusItems||[]).map(bi => { const p2 = S.products.find(x=>x.id===Number(bi.productId)); return `${bi.qty} ${p2?p2.name:'—'}`; }).join(' + ');
+  const prog = (r.finishedProgress||[]).map(p => `${p.label}: ${p.total}/${p.threshold}`).join(' · ');
+  const nDeliv = (r.history||[]).length;
+  return `<div style="background:#12141f;border:1px solid #2a3050;border-radius:8px;padding:9px;margin-bottom:6px;opacity:.9">
+    <div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start">
+      <div style="flex:1;min-width:0">
+        <div style="font-size:11px;font-weight:700;color:#94a3b8">🏁 ${r.name||'Regla'}${isShared?' <span style="font-size:9px;color:#60a5fa">· compartida</span>':''}</div>
+        <div style="font-size:10px;color:#64748b;margin-top:1px">🎁 ${bonusDesc}</div>
+        <div style="font-size:10px;color:#fbbf24;margin-top:1px">Concluida el ${fmtDDMMYYYY(r.finishedDate)}${nDeliv?` · ${nDeliv} entrega(s)`:''}</div>
+        ${prog?`<div style="font-size:10px;color:#64748b;margin-top:1px">Avance al concluir: ${prog}</div>`:''}
+      </div>
+      <div style="display:flex;gap:4px;flex-shrink:0">
+        <button onclick="reactivateBonusRule(${ownerCid},${ri})" style="background:none;border:1px solid #10b981;border-radius:6px;color:#10b981;padding:3px 7px;font-size:10px;cursor:pointer">↩️ Reactivar</button>
+        ${isShared?'':`<button onclick="delBonusRule(${ownerCid},${ri})" style="background:none;border:1px solid #ef4444;border-radius:6px;color:#ef4444;padding:3px 7px;font-size:10px;cursor:pointer">🗑</button>`}
+      </div>
+    </div>
+  </div>`;
 }
