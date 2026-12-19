@@ -249,6 +249,7 @@ function openBonusModal(cid, ri) {
   if (!S.bonuses) S.bonuses = {};
   if (!S.bonuses[cid]) S.bonuses[cid] = [];
   const isEdit = ri !== null && ri !== undefined;
+  window._brCid = Number(cid);
   let r = isEdit ? S.bonuses[cid][ri] : { ruleType:'mix', name:'', mixIndTargets:[], mixPoolProds:[], mixEqProds:[], bonusItems:[], deadline:'', startDate: new Date().toISOString().split('T')[0], extraClientIds:[] };
   _brExtraClients = (r.extraClientIds||[]).slice();
 
@@ -325,7 +326,7 @@ function openBonusModal(cid, ri) {
     const sel = S.products.map(p=>`<option value="${p.id}" ${String(p.id)===String(bi.productId)?'selected':''}>${p.name}</option>`).join('');
     return `<div class="br-bonus-row" style="background:#0d1f0d;border:1px solid #1a3a1a;border-radius:8px;padding:6px;margin-bottom:6px">
       <div style="display:grid;grid-template-columns:1fr 45px 70px 28px;gap:4px;align-items:center;margin-bottom:4px">
-        <select class="br-bpid" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;min-width:0">${sel}</select>
+        <select class="br-bpid" onchange="brBonusProdChanged(this)" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;min-width:0">${sel}</select>
         <input type="number" class="br-bqty" value="${bi.qty||1}" min="1" placeholder="Cant" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
         <input type="number" class="br-bprice" value="${bi.price!=null?bi.price:''}" min="0" step="0.01" placeholder="Precio" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
         <button onclick="this.closest('.br-bonus-row').remove()" style="background:#ef444420;border:1px solid #ef4444;border-radius:5px;color:#ef4444;padding:2px 4px;font-size:11px;cursor:pointer">x</button>
@@ -409,16 +410,16 @@ function openBonusModal(cid, ri) {
     <button onclick="addBonusItemRow()" style="width:100%;background:#052e16;border:1px dashed #10b981;border-radius:7px;color:#10b981;padding:5px;font-size:12px;cursor:pointer;margin-bottom:10px">+ Producto de bonif.</button>
     <div style="display:flex;gap:8px;margin-bottom:10px">
       <div style="flex:1"><div style="font-size:11px;color:#94a3b8;margin-bottom:3px">Fecha inicio:</div>
-        <input type="date" id="br-start" value="${r.startDate||new Date().toISOString().split('T')[0]}" style="width:100%;background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:8px;padding:6px;font-size:12px"/></div>
+        <div style="display:flex;gap:4px;align-items:center"><input type="date" id="br-start" value="${isEdit ? (r.startDate||'') : (r.startDate||new Date().toISOString().split('T')[0])}" style="flex:1;min-width:0;background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:8px;padding:6px;font-size:12px"/><button type="button" onclick="brClearDate('br-start')" title="Dejar en blanco" style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#94a3b8;padding:6px 8px;font-size:12px;cursor:pointer;flex-shrink:0">✕</button></div></div>
       <div style="flex:1"><div style="font-size:11px;color:#94a3b8;margin-bottom:3px">Fecha limite:</div>
-        <input type="date" id="br-deadline" value="${r.deadline||''}" style="width:100%;background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:8px;padding:6px;font-size:12px"/></div>
+        <div style="display:flex;gap:4px;align-items:center"><input type="date" id="br-deadline" value="${r.deadline||''}" style="flex:1;min-width:0;background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:8px;padding:6px;font-size:12px"/><button type="button" onclick="brClearDate('br-deadline')" title="Dejar en blanco" style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#94a3b8;padding:6px 8px;font-size:12px;cursor:pointer;flex-shrink:0">✕</button></div></div>
     </div>
     <div style="font-size:11px;color:#60a5fa;font-weight:700;margin-bottom:5px;margin-top:4px">VIGENCIA DE LA REGLA:</div>
     <div style="display:flex;gap:8px;margin-bottom:10px">
       <div style="flex:1"><div style="font-size:11px;color:#94a3b8;margin-bottom:3px">Vigencia inicio:</div>
-        <input type="date" id="br-vigencia-start" value="${r.vigenciaStart||new Date().toISOString().split('T')[0]}" style="width:100%;background:#0d0f18;color:#f1f5f9;border:1px solid #3b82f6;border-radius:8px;padding:6px;font-size:12px"/></div>
+        <div style="display:flex;gap:4px;align-items:center"><input type="date" id="br-vigencia-start" value="${isEdit ? (r.vigenciaStart||'') : (r.vigenciaStart||new Date().toISOString().split('T')[0])}" style="flex:1;min-width:0;background:#0d0f18;color:#f1f5f9;border:1px solid #3b82f6;border-radius:8px;padding:6px;font-size:12px"/><button type="button" onclick="brClearDate('br-vigencia-start')" title="Dejar en blanco" style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#94a3b8;padding:6px 8px;font-size:12px;cursor:pointer;flex-shrink:0">✕</button></div></div>
       <div style="flex:1"><div style="font-size:11px;color:#94a3b8;margin-bottom:3px">Vigencia fin:</div>
-        <input type="date" id="br-vigencia-end" value="${r.vigenciaEnd||''}" placeholder="Sin fecha fin" style="width:100%;background:#0d0f18;color:#f1f5f9;border:1px solid #3b82f6;border-radius:8px;padding:6px;font-size:12px"/></div>
+        <div style="display:flex;gap:4px;align-items:center"><input type="date" id="br-vigencia-end" value="${r.vigenciaEnd||''}" placeholder="Sin fecha fin" style="flex:1;min-width:0;background:#0d0f18;color:#f1f5f9;border:1px solid #3b82f6;border-radius:8px;padding:6px;font-size:12px"/><button type="button" onclick="brClearDate('br-vigencia-end')" title="Dejar en blanco" style="background:#1e293b;border:1px solid #475569;border-radius:6px;color:#94a3b8;padding:6px 8px;font-size:12px;cursor:pointer;flex-shrink:0">✕</button></div></div>
     </div>
     <div style="display:flex;gap:8px">
       <button onclick="closeBonusModal()" style="flex:1;padding:10px;border-radius:9px;border:1px solid #475569;background:transparent;color:#f1f5f9;font-weight:700;cursor:pointer">Cancelar</button>
@@ -440,6 +441,20 @@ function addPoolRow() {
   document.getElementById('br-pool-rows').appendChild(div);
 }
 
+// Precio de lista del cliente dueño de la regla (editable)
+function brListPrice(pid) {
+  if (pid == null || window._brCid == null) return '';
+  const p = S.products.find(x => x.id === Number(pid)); if (!p) return '';
+  const v = cliPrice(window._brCid, Number(pid), p.basePrice || 0);
+  return (v == null || isNaN(v)) ? '' : v;
+}
+function brBonusProdChanged(sel) {
+  const row = sel.closest('.br-bonus-row'); const inp = row && row.querySelector('.br-bprice');
+  if (inp) inp.value = brListPrice(sel.value);
+}
+// Deja en blanco un campo de fecha
+function brClearDate(id) { const el = document.getElementById(id); if (el) el.value = ''; }
+
 function addBonusItemRow() {
   const prodOpts = S.products.map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
   const div = document.createElement('div');
@@ -447,9 +462,9 @@ function addBonusItemRow() {
   div.style.cssText = 'background:#0d1f0d;border:1px solid #1a3a1a;border-radius:8px;padding:6px;margin-bottom:6px';
   div.innerHTML = `
     <div style="display:grid;grid-template-columns:1fr 45px 70px 28px;gap:4px;align-items:center;margin-bottom:4px">
-      <select class="br-bpid" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;min-width:0">${prodOpts}</select>
+      <select class="br-bpid" onchange="brBonusProdChanged(this)" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;min-width:0">${prodOpts}</select>
       <input type="number" class="br-bqty" value="1" min="1" placeholder="Cant" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
-      <input type="number" class="br-bprice" value="" min="0" step="0.01" placeholder="Precio" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
+      <input type="number" class="br-bprice" value="${brListPrice(S.products[0]?S.products[0].id:null)}" min="0" step="0.01" placeholder="Precio" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
       <button onclick="this.closest('.br-bonus-row').remove()" style="background:#ef444420;border:1px solid #ef4444;border-radius:5px;color:#ef4444;padding:2px 4px;font-size:11px;cursor:pointer">x</button>
     </div>
     <input class="br-bcomment" value="" placeholder="Comentario (ej: Por consumo Trim. Q2)" style="width:100%;background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px 8px;font-size:11px"/>`;
@@ -476,6 +491,18 @@ function saveBonusRule(cid, ri) {
     if (pid) bonusItems.push({ productId: Number(pid), qty, price, comment });
   });
   if (!bonusItems.length) return toast('Agrega al menos un producto de bonificacion','#f59e0b');
+  // Avisos de fechas (se pueden aceptar y guardar igual)
+  if (!window._brDatesOk) {
+    const w = [];
+    if (!startDate) w.push('Sin fecha de inicio: la regla contará todos los pedidos del cliente de todos los tiempos.');
+    if (vigenciaStart && vigenciaEnd && vigenciaEnd < vigenciaStart) w.push('La vigencia termina antes de empezar.');
+    if (startDate && vigenciaEnd && startDate > vigenciaEnd) w.push('El período empieza después de que termina la vigencia: ningún pedido contará.');
+    else if (deadline && vigenciaStart && deadline < vigenciaStart) w.push('El período termina antes de que empiece la vigencia: ningún pedido contará.');
+    if (w.length) {
+      askConfirm('Revisa las fechas', w.join(' '), () => { window._brDatesOk = true; try { saveBonusRule(cid, ri); } finally { window._brDatesOk = false; } }, 'Guardar así', '#f59e0b', '📅');
+      return;
+    }
+  }
   let rule;
   if (isMix) {
     const indRows = document.querySelectorAll('.br-mix-ind-row');
@@ -551,8 +578,6 @@ function saveBonusRule(cid, ri) {
     if (old && old.history)      rule.history      = old.history;
     if (old && old.inactive)     rule.inactive     = old.inactive;
     if (old && old.finished) { rule.finished = old.finished; rule.finishedDate = old.finishedDate; rule.finishedProgress = old.finishedProgress; }
-    if (old && old.vigenciaStart && !vigenciaStart) rule.vigenciaStart = old.vigenciaStart;
-    if (old && old.vigenciaEnd   && !vigenciaEnd)   rule.vigenciaEnd   = old.vigenciaEnd;
     S.bonuses[cid][ri] = rule;
   } else {
     S.bonuses[cid].push(rule);
