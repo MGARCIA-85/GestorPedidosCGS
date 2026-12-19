@@ -791,7 +791,7 @@ ${(()=>{
       accumDesc = (r.targets||[]).map(t=>{const p2=S.products.find(x=>x.id===Number(t.productId));return p2?p2.name+' ×'+t.threshold:''}).filter(Boolean).join(' + ');
     }
     const bonusDesc = (r.bonusItems||[]).map(bi=>{const p2=S.products.find(x=>x.id===Number(bi.productId));return `${bi.qty} ${p2?p2.name:'—'}`;}).join(' + ');
-    // Barras de progreso con campo manual por línea
+    // Barras de progreso
     const bars = progress.map((pg, pgi) => {
       // Fila de detalle (producto individual dentro del pool)
       if (pg.isDetail) {
@@ -806,7 +806,6 @@ ${(()=>{
       const tot = pg.app + pg.manual;
       const pct = Math.min(100, Math.round(tot/pg.threshold*100));
       const col = progressColor(pct);
-      const tidx = pg.isPool ? 'pool' : (pg.ti !== undefined ? pg.ti : pgi);
       return `<div style="margin-bottom:8px">
         <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;margin-bottom:2px">
           <span>${pg.label}</span>
@@ -815,12 +814,7 @@ ${(()=>{
         <div style="background:#2a3050;border-radius:4px;height:7px;overflow:hidden;margin-bottom:2px">
           <div style="height:100%;background:${col};width:${pct}%;border-radius:4px"></div>
         </div>
-        <div style="font-size:10px;color:#64748b;margin-bottom:4px">App: ${pg.app} · Manual: ${pg.manual}</div>
-        <div style="display:flex;gap:5px">
-          <input type="number" min="0" step="1" placeholder="+ externas" id="bm-${ownerCid}-${ri}-${tidx}" style="flex:1;background:#0d0f18;border:1px solid #2a3050;border-radius:6px;padding:4px 8px;color:#f1f5f9;font-size:11px"/>
-          <button onclick="addBonusManual(${ownerCid},${ri},'${tidx}',1)" style="background:#1e3a5f;border:none;border-radius:6px;color:#60a5fa;padding:4px 10px;font-size:11px;cursor:pointer">+</button>
-          <button onclick="addBonusManual(${ownerCid},${ri},'${tidx}',-1)" style="background:#2d0f0f;border:1px solid #ef4444;border-radius:6px;color:#ef4444;padding:4px 10px;font-size:11px;cursor:pointer">−</button>
-        </div>
+        <div style="font-size:10px;color:#64748b;margin-bottom:4px">App: ${pg.app}${pg.manual>0?` · Manual: ${pg.manual}`:''}</div>
       </div>`;
     }).join('');
     return `<div style="background:#161929;border-radius:8px;padding:10px;margin-bottom:8px">
@@ -840,7 +834,7 @@ ${(()=>{
         </div>
       </div>
       ${bars}
-      <button onclick="openBonusToOrder(${ownerCid},${ri})" style="width:100%;background:#1e293b;border:1px solid #f59e0b;border-radius:6px;color:#fbbf24;padding:7px;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🎁 Agregar a un pedido</button>
+      <button onclick="openIncludeOrder(${ownerCid},${ri})" style="width:100%;background:#1e293b;border:1px solid #f59e0b;border-radius:6px;color:#fbbf24;padding:7px;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🔁 Incluir pedido</button>
       ${complete?`<button onclick="sendBonusOrder(${ownerCid},${ri})" style="width:100%;background:#052e16;border:1px solid #10b981;border-radius:6px;color:#10b981;padding:8px;font-size:12px;font-weight:700;cursor:pointer;margin-top:6px">🎁 Enviar bonificación</button><button onclick="deliverBonus(${ownerCid},${ri})" style="width:100%;background:#1e293b;border:1px solid #64748b;border-radius:6px;color:#94a3b8;padding:6px;font-size:11px;font-weight:700;cursor:pointer;margin-top:4px">🔄 Reiniciar</button>`:''}
     </div>`;
   }).join('');

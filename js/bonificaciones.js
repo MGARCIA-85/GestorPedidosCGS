@@ -3,13 +3,15 @@
 // ═══════════════════════════════════════════════════════
 
 // Calcula unidades acumuladas de una regla para un cliente
-function calcBonusProgress(cid, r, extraOrd) {
+function calcBonusProgress(cid, r, extraOrd, opt) {
+  opt = opt || {};
   // Si hay resetTs usar timestamp exacto, sino usar startDate
   const resetTs = r.resetTs ? new Date(r.resetTs).getTime() : null;
   const startDateStr = r.startDate || '2000-01-01';
 
   // Obtener índice de la regla para excluir pedidos que la rechazaron
-  const ruleIdx = (S.bonuses[cid]||[]).indexOf(r);
+  const ruleIdx = opt.ruleIdx != null ? Number(opt.ruleIdx) : (S.bonuses[cid]||[]).indexOf(r);
+  const _histLen = opt.histLen != null ? Number(opt.histLen) : (r.history||[]).length;
 
   // Excepciones: en un pedido concreto, un producto que NO está en la regla puede "contar como"
   // otro producto de la regla (con un factor). Se guarda en el pedido: o.bonusCountAs
@@ -42,6 +44,8 @@ function calcBonusProgress(cid, r, extraOrd) {
   // Convierte fecha del pedido a timestamp usando el ID del pedido como proxy de orden
   // El ID es autoincremental, así que pedidos más nuevos tienen ID mayor
   function orderPassesFilter(o) {
+    // Pedido que se incluyó a mano en el período vigente: cuenta sin importar fechas
+    if (ruleIdx >= 0 && (o.bonusIncluded||[]).some(e => Number(e.cid)===Number(cid) && Number(e.ri)===ruleIdx && Number(e.resets)===_histLen)) return true;
     const parts = (o.date||'').split('/');
     let oDateStr = '';
     if (parts.length >= 3) {
@@ -1701,24 +1705,7 @@ function delBonusRule(cid, ri) {
   });
 }
 
-function addBonusManual(cid, ri, tidx, sign=1) {
-  const inp = document.getElementById(`bm-${cid}-${ri}-${tidx}`);
-  const val = Number(inp?.value);
-  if (!val||val<=0) return toast('Ingresa una cantidad válida','#f59e0b');
-  const r = S.bonuses?.[cid]?.[ri]; if (!r) return;
-  const delta = val * sign;
-  if (tidx === 'pool' || r.ruleType==='pool') {
-    r.manualUnits = Math.max(0, (Number(r.manualUnits)||0)+delta);
-  } else {
-    const ti = Number(tidx);
-    if (r.targets && r.targets[ti]) r.targets[ti].manualUnits = Math.max(0, (Number(r.targets[ti].manualUnits)||0)+delta);
-  }
-  inp.value='';
-  save(); toast(sign>0?'✅ Unidades agregadas':'✅ Unidades quitadas','#10b981');
-  window._cliOpen[cid]=true; renderClients();
-}
-
-function resetBonusRule(r, deliveredOid, deliveredDate) {
+function resetBonusRule(r, deliveredOid, deliveredDate, upToOid) {
   const today = new Date();
   const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
 
@@ -1740,7 +1727,9 @@ function resetBonusRule(r, deliveredOid, deliveredDate) {
     startDate: r.startDate || '',
     endDate:   r.deadline  || '',
     deliveredOid,
-    deliveredDate: deliveredDate || todayStr
+    upToOid: Number(upToOid) || Number(deliveredOid) || 0,   // último pedido contado en este período
+    deliveredDate: deliveredDate || todayStr,
+    prev: { resetTs: r.resetTs || null, _resetOid: Number(r._resetOid) || 0 }   // para poder revertir esta entrega
   });
 
   // Calcular nuevo período con la misma duración, iniciando en la fecha del pedido
@@ -1761,7 +1750,7 @@ function resetBonusRule(r, deliveredOid, deliveredDate) {
   r.manualUnits = 0;
   if (r.targets) r.targets.forEach(t => { t.manualUnits = 0; });
   r.resetTs   = today.toISOString();
-  r._resetOid = Number(deliveredOid) || 0;
+  r._resetOid = Number(upToOid) || Number(deliveredOid) || 0;
 }
 
 function deliverBonus(cid, ri) {
@@ -1942,7 +1931,7 @@ function checkBonusAlert(cid, oid, onDone, extraOrd) {
       ord.bonusLines.push(_line);
       deliveredItems.push({ productId:pid, qty, price:pr });
     });
-    ord.status = 'Confirmado';
+    if (ord.status === 'Cotización') ord.status = 'Confirmado';
     const clientOfOrder3 = S.clients.find(c=>c.id===Number(cid));
     if (clientOfOrder3 && clientOfOrder3.isProspect) {
       delete clientOfOrder3.isProspect;
@@ -1950,7 +1939,8 @@ function checkBonusAlert(cid, oid, onDone, extraOrd) {
     }
 
     // Reset automático con nuevo período desde hoy
-    resetBonusRule(r, oid, ord.date);
+    const _rp = bonusResetPoint(cid, Number(ri), ord);
+    resetBonusRule(r, ord.id, _rp.date, _rp.oid);
     // Agregar items entregados al último historial
     if (r.history && r.history.length) {
       r.history[r.history.length - 1].deliveredItems = deliveredItems;
@@ -1968,7 +1958,7 @@ function checkBonusAlert(cid, oid, onDone, extraOrd) {
       if (!ord.bonusDeclined) ord.bonusDeclined = [];
       // Guardar el índice de la regla rechazada para este pedido
       if (!ord.bonusDeclined.includes(ri)) ord.bonusDeclined.push(ri);
-      ord.status = 'Confirmado';
+      if (ord.status === 'Cotización') ord.status = 'Confirmado';
       const clientOfOrder4 = S.clients.find(c=>c.id===Number(ord.clientId));
       if (clientOfOrder4 && clientOfOrder4.isProspect) {
         delete clientOfOrder4.isProspect;
@@ -2087,11 +2077,16 @@ function sendBonusOrder(cid, ri) {
 
 
 // ═══════════════════════════════════════════════════════════════════
-//  🎁 AGREGAR BONIFICACIÓN A UN PEDIDO (desde la regla)
-//  - Sirve para recuperar un pedido al que se le dijo "No agregar".
-//  - Permite que, por excepción, un producto que NO está en la regla
-//    cuente para la meta en ESE pedido ("cuenta como" otro producto).
-//  - Permite cambiar / agregar los productos que se regalan.
+//  🔁 INCLUIR PEDIDO (desde la regla de bonificación)
+//  - Incluir un pedido rechazado o anterior a la regla.
+//  - Excluir un pedido ya contabilizado (si estaba en una entrega que
+//    dependía de él, se revierte esa bonificación, con aviso previo).
+//  - Excepción: un producto que no está en la regla puede "contar como"
+//    otro producto de la regla, solo en ese pedido.
+//  - Bonificación de excepción: productos extra solo en ese pedido, sin
+//    tocar la meta.
+//  Marcas guardadas en el pedido: bonusDeclined (excluido), bonusIncluded
+//  (incluido en el período vigente), bonusCountAs (excepciones de conteo).
 // ═══════════════════════════════════════════════════════════════════
 
 // Productos que la regla usa para contar la meta
@@ -2106,200 +2101,335 @@ function bonusRuleCountProducts(r) {
   return [...ids].filter(Boolean);
 }
 
-function _rtoOrderLabel(o) {
+function _hUp(h) { return Number(h.upToOid || h.deliveredOid) || 0; }
+function _bonusRule(cid, ri) { return (S.bonuses?.[cid] || S.bonuses?.[String(cid)] || [])[ri]; }
+function _ordYMD(o) { const p = (o.date||'').split(',')[0].trim().split('/'); return p.length >= 3 ? `${p[2].trim()}-${String(p[1]).padStart(2,'0')}-${String(p[0]).padStart(2,'0')}` : ''; }
+
+// Estado de un pedido respecto a una regla:
+//  counts   = cuenta en el período vigente
+//  declined = excluido / rechazado
+//  outside  = fuera de fechas (anterior a la regla o fuera de vigencia)
+//  closed   = ya se contó en una entrega de bonificación (hi = número de entrega)
+function bonusOrderState(cid, ri, o) {
+  const r = _bonusRule(cid, ri); if (!r) return { state: 'outside' };
+  if ((o.bonusDeclined||[]).includes(ri)) return { state: 'declined' };
+  const histLen = (r.history||[]).length;
+  if ((o.bonusIncluded||[]).some(e => Number(e.cid)===Number(cid) && Number(e.ri)===ri && Number(e.resets)===histLen)) return { state: 'counts' };
+  const d = _ordYMD(o);
+  if (r.vigenciaStart && d && d < r.vigenciaStart) return { state: 'outside' };
+  if (r.vigenciaEnd   && d && d > r.vigenciaEnd)   return { state: 'outside' };
+  if (r.resetTs) {
+    if (o.id > (r._resetOid || 0)) return { state: 'counts' };
+    if ((o.bonusIncluded||[]).some(e => Number(e.cid)===Number(cid) && Number(e.ri)===ri && Number(e.resets) < histLen)) { /* incluido a mano en una entrega anterior */ }
+    else {
+    const firstStart = (r.history && r.history[0] && r.history[0].startDate) || r.startDate || '';
+    if (d && firstStart && d < firstStart) return { state: 'outside' };
+    }
+    const inc = (o.bonusIncluded||[]).find(e => Number(e.cid)===Number(cid) && Number(e.ri)===ri && Number(e.resets) < histLen);
+    const hi = inc ? Number(inc.resets) : (r.history||[]).findIndex(h => _hUp(h) >= o.id);
+    return { state: 'closed', hi };
+  }
+  if (!d) return { state: 'counts' };
+  return { state: d >= (r.startDate || '2000-01-01') ? 'counts' : 'outside' };
+}
+
+// Pedido donde se reinicia el conteo: el último pedido contabilizado (incluye el que se está evaluando)
+function bonusResetPoint(cid, ri, ord) {
+  const r = _bonusRule(cid, ri);
+  const incl = [Number(cid), ...((r && r.extraClientIds)||[]).map(Number)];
+  let best = ord;
+  S.orders.forEach(o => {
+    if (!incl.includes(Number(o.clientId)) || (o.status !== 'Confirmado' && o.status !== 'Concluido')) return;
+    if (o.id > best.id && bonusOrderState(cid, ri, o).state === 'counts') best = o;
+  });
+  return { oid: best.id, date: best.date };
+}
+
+// ¿La entrega número hi sigue cumpliendo la meta si se excluye el pedido excludeOid?
+function bonusPeriodStillComplete(cid, ri, hi, excludeOid) {
+  const r = _bonusRule(cid, ri); const h = r && r.history && r.history[hi];
+  if (!h) return true;
+  const prev = hi > 0 ? r.history[hi-1] : null;
+  const rr = Object.assign({}, r, { startDate: h.startDate || r.startDate, resetTs: prev ? (r.resetTs || 'x') : null,
+    _resetOid: prev ? _hUp(prev) : 0, manualUnits: 0, history: r.history.slice(0, hi) });
+  if (rr.targets) rr.targets = rr.targets.map(t => Object.assign({}, t, { manualUnits: 0 }));
+  const saved = S.orders;
+  try {
+    S.orders = saved.filter(o => o.id <= _hUp(h) || o.id === excludeOid)
+      .map(o => o.id === excludeOid ? Object.assign({}, o, { bonusDeclined: [...(o.bonusDeclined||[]), ri] }) : o);
+    return calcBonusProgress(cid, rr, null, { ruleIdx: ri, histLen: hi }).every(p => p.app >= p.threshold);
+  } finally { S.orders = saved; }
+}
+
+// Revierte la entrega número hi: quita las líneas de bonificación y devuelve la regla al período anterior
+function bonusReverseDelivery(cid, ri, hi) {
+  const r = _bonusRule(cid, ri); const h = r && r.history && r.history[hi];
+  if (!h) return { removed: [], ord: null };
+  const ord = S.orders.find(o => o.id === Number(h.deliveredOid));
+  let removed = [];
+  if (ord && ord.bonusLines) {
+    removed = ord.bonusLines.filter(l => Number(l.fromRuleId) === ri);
+    ord.bonusLines = ord.bonusLines.filter(l => Number(l.fromRuleId) !== ri);
+    if (!ord.bonusLines.length) delete ord.bonusLines;
+  }
+  if (hi === r.history.length - 1) {          // era la última entrega: la regla vuelve a ese período
+    r.startDate = h.startDate || r.startDate;
+    r.deadline  = h.endDate || r.deadline;
+    if (h.prev) { r.resetTs = h.prev.resetTs || undefined; r._resetOid = h.prev._resetOid || 0; if (!r.resetTs) { delete r.resetTs; } }
+    else {                                    // entrega vieja sin respaldo del estado previo: se reconstruye
+      const pe = r.history[hi-1];
+      if (pe) { r.resetTs = r.resetTs || new Date().toISOString(); r._resetOid = _hUp(pe); }
+      else { delete r.resetTs; r._resetOid = 0; }
+    }
+    r.manualUnits = 0; if (r.targets) r.targets.forEach(t => { t.manualUnits = 0; });
+  }
+  r.history.splice(hi, 1);
+  return { removed, ord };
+}
+
+function _incOrderLabel(o) {
   const items = (o.items||[]).map(it => { const p = S.products.find(x=>x.id===Number(it.productId||it.pid)); return (p?p.name:'?') + ' ×' + it.qty; }).join(', ');
   return items.length > 70 ? items.slice(0,67) + '…' : items;
 }
+function _incChip(st) {
+  const m = { counts: ['#052e16','#4ade80','✅ Cuenta'], declined: ['#3b1a1a','#f87171','🚫 Excluido / rechazado'],
+              outside: ['#2a2410','#fbbf24','⏳ Fuera de fechas de la regla'], closed: ['#1e3a5f','#93c5fd','🎁 Ya bonificado'] };
+  const [bg, fg, tx] = m[st.state] || m.outside;
+  return `<span style="font-size:10px;background:${bg};color:${fg};border-radius:4px;padding:1px 6px">${tx}${st.state==='closed'&&st.hi>=0?' (entrega '+(st.hi+1)+')':''}</span>`;
+}
 
-// Paso 1: elegir el pedido
-function openBonusToOrder(cid, ri) {
+// Paso 1: lista de pedidos de la regla
+function openIncludeOrder(cid, ri) {
   cid = Number(cid); ri = Number(ri);
-  const r = (S.bonuses?.[cid] || S.bonuses?.[String(cid)] || [])[ri];
+  const r = _bonusRule(cid, ri);
   if (!r) { toast('No se encontró la regla', '#ef4444'); return; }
   const incl = [cid, ...(r.extraClientIds||[]).map(Number)];
   const ords = S.orders.filter(o => incl.includes(Number(o.clientId)) && !o.cancelled && (o.status==='Confirmado' || o.status==='Concluido'))
-    .sort((a,b) => (ordDateTs(b) - ordDateTs(a)) || (b.id - a.id)).slice(0, 60);
-  window._rto = { cid, ri, oid: null };
+    .sort((a,b) => (ordDateTs(b) - ordDateTs(a)) || (b.id - a.id)).slice(0, 80);
+  window._inc = { cid, ri, oid: null };
+  const prog = calcBonusProgress(cid, r).filter(p => p.threshold && !p.isDetail)
+    .map(p => `${p.label}: <strong style="color:#f1f5f9">${p.app + p.manual}/${p.threshold}</strong>`).join(' · ');
   const rows = ords.map(o => {
-    const declined = (o.bonusDeclined||[]).includes(ri);
+    const st = bonusOrderState(cid, ri, o);
     const has = (o.bonusLines||[]).length > 0;
     const exc = (o.bonusCountAs||[]).some(e => Number(e.cid)===cid && Number(e.ri)===ri);
     const cli = S.clients.find(c => c.id === Number(o.clientId));
-    return `<div onclick="rtoPick(${o.id})" style="background:#0d0f18;border:1px solid #2a3050;border-radius:9px;padding:8px 10px;margin-bottom:6px;cursor:pointer">
+    return `<div onclick="incPick(${o.id})" style="background:#0d0f18;border:1px solid #2a3050;border-radius:9px;padding:8px 10px;margin-bottom:6px;cursor:pointer">
       <div style="display:flex;justify-content:space-between;gap:6px;font-size:12px;color:#f1f5f9;font-weight:700">
         <span>${(cli&&incl.length>1)?cli.name+' · ':''}${o.quote?'Cot. '+o.quote:'Pedido #'+o.id}</span>
         <span style="color:#94a3b8;font-weight:400">${(o.date||'').split(',')[0]}</span>
       </div>
-      <div style="font-size:11px;color:#94a3b8;margin:2px 0 4px">${_rtoOrderLabel(o)}</div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap">
-        <span style="font-size:10px;background:#1e2333;color:#94a3b8;border-radius:4px;padding:1px 6px">${o.status}</span>
-        ${declined?'<span style="font-size:10px;background:#3b1a1a;color:#f87171;border-radius:4px;padding:1px 6px">🚫 rechazada</span>':''}
-        ${has?'<span style="font-size:10px;background:#052e16;color:#4ade80;border-radius:4px;padding:1px 6px">🎁 ya tiene bonificación</span>':''}
+      <div style="font-size:11px;color:#94a3b8;margin:2px 0 4px">${_incOrderLabel(o)}</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">${_incChip(st)}
+        ${has?'<span style="font-size:10px;background:#052e16;color:#4ade80;border-radius:4px;padding:1px 6px">🎁 con bonificación</span>':''}
         ${exc?'<span style="font-size:10px;background:#2a1f45;color:#c4b5fd;border-radius:4px;padding:1px 6px">✳ con excepción</span>':''}
       </div></div>`;
   }).join('') || '<div style="padding:14px;text-align:center;font-size:12px;color:#64748b">No hay pedidos Confirmados o Concluidos para esta regla.</div>';
   document.getElementById('bonus-modal-body').innerHTML = `
-    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🎁 Agregar a un pedido</div>
-    <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">${r.name||'Regla de bonificación'} · elige el pedido (solo Confirmados o Concluidos)</div>
-    <div style="max-height:60vh;overflow-y:auto">${rows}</div>
+    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🔁 Incluir pedido</div>
+    <div style="font-size:11px;color:#94a3b8;margin-bottom:4px">${r.name||'Regla de bonificación'} · toca un pedido para incluirlo o excluirlo de la meta</div>
+    <div style="font-size:11px;color:#94a3b8;background:#0d0f18;border-radius:7px;padding:6px 8px;margin-bottom:8px">Acumulado actual: ${prog||'—'}</div>
+    <div style="max-height:58vh;overflow-y:auto">${rows}</div>
     <button onclick="closeBonusModal()" style="width:100%;margin-top:8px;padding:10px;border-radius:9px;border:1px solid #475569;background:transparent;color:#f1f5f9;font-weight:700;cursor:pointer;font-size:13px">Cerrar</button>`;
   document.getElementById('bonus-modal').style.display = 'flex';
 }
 
-function _rtoRowHtml(ordCid, bi) {
+function _incRowHtml(ordCid, bi) {
   const pOpts = S.products.map(p => `<option value="${p.id}" ${p.id===Number(bi.productId)?'selected':''}>${p.name}</option>`).join('');
   const p0 = S.products.find(x => x.id === Number(bi.productId));
   const pr = bi.price != null ? bi.price : cliPrice(ordCid, Number(bi.productId), p0 ? (p0.basePrice||0) : 0);
-  return `<div class="ba-row rto-row" style="background:#0d1f0d;border:1px solid #1a3a1a;border-radius:8px;padding:6px;margin-bottom:6px">
+  return `<div class="ba-row inc-row" style="background:#0d1f0d;border:1px solid #1a3a1a;border-radius:8px;padding:6px;margin-bottom:6px">
     <div style="display:grid;grid-template-columns:1fr 45px 70px 24px;gap:4px;align-items:center;margin-bottom:4px">
       <select class="ba-pid" onchange="baProdChanged(this)" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;min-width:0">${pOpts}</select>
       <input type="number" class="ba-qty" value="${bi.qty||1}" min="1" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
       <input type="number" class="ba-price" value="${pr}" min="0" step="0.01" style="background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px;font-size:11px;width:100%"/>
-      <button onclick="this.closest('.rto-row').remove()" style="background:none;border:none;color:#ef4444;font-size:15px;cursor:pointer;padding:0">✕</button>
+      <button onclick="this.closest('.inc-row').remove()" style="background:none;border:none;color:#ef4444;font-size:15px;cursor:pointer;padding:0">✕</button>
     </div>
     <div class="ba-spec-wrap" style="margin-bottom:4px">${baSpecSelectHtml(Number(bi.productId), bi.specId)}</div>
     <input class="ba-comment" value="${bi.comment||''}" placeholder="Comentario (opcional)" style="width:100%;background:#0d0f18;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:4px 8px;font-size:11px"/>
   </div>`;
 }
 
-// Paso 2: configurar excepciones y bonificación del pedido elegido
-function rtoPick(oid) {
-  const { cid, ri } = window._rto || {};
-  const r = (S.bonuses?.[cid] || [])[ri];
+// Paso 2: un pedido
+function incPick(oid) {
+  const { cid, ri } = window._inc || {};
+  const r = _bonusRule(cid, ri);
   const ord = S.orders.find(o => o.id === Number(oid));
   if (!r || !ord) return;
-  window._rto.oid = ord.id;
-  window._baCid = Number(ord.clientId);
+  window._inc.oid = ord.id; window._baCid = Number(ord.clientId);
+  const st = bonusOrderState(cid, ri, ord);
+  const closed = st.state === 'closed';
   const counted = bonusRuleCountProducts(r);
-  // Productos del pedido que NO cuentan en la regla (agrupados)
   const grouped = {};
-  (ord.items||[]).forEach(it => { const pid = Number(it.productId||it.pid); if (!grouped[pid]) grouped[pid] = 0; grouped[pid] += Number(it.qty); });
+  (ord.items||[]).forEach(it => { const pid = Number(it.productId||it.pid); grouped[pid] = (grouped[pid]||0) + Number(it.qty); });
   const outside = Object.keys(grouped).map(Number).filter(pid => !counted.includes(pid));
   const prev = (ord.bonusCountAs||[]).filter(e => Number(e.cid)===cid && Number(e.ri)===ri);
   const asOpts = sel => `<option value="">No cuenta</option>` + counted.map(pid => { const p = S.products.find(x=>x.id===pid); return `<option value="${pid}" ${Number(sel)===pid?'selected':''}>Cuenta como: ${p?p.name:pid}</option>`; }).join('');
   const exRows = outside.map(pid => {
     const p = S.products.find(x=>x.id===pid); const e = prev.find(x => Number(x.productId)===pid) || {};
-    return `<div class="rto-ex" data-pid="${pid}" style="background:#0d0f18;border:1px solid #2a3050;border-radius:8px;padding:6px;margin-bottom:5px">
+    return `<div class="inc-ex" data-pid="${pid}" style="background:#0d0f18;border:1px solid #2a3050;border-radius:8px;padding:6px;margin-bottom:5px">
       <div style="font-size:12px;color:#f1f5f9;margin-bottom:4px"><strong>${p?p.name:pid}</strong> <span style="color:#94a3b8">· ${grouped[pid]} en este pedido</span></div>
       <div style="display:flex;gap:5px;align-items:center">
-        <select class="rto-as" onchange="rtoRecalc()" style="flex:1;min-width:0;background:#161929;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:5px;font-size:11px">${asOpts(e.asProductId)}</select>
+        <select class="inc-as" onchange="incRecalc()" style="flex:1;min-width:0;background:#161929;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:5px;font-size:11px">${asOpts(e.asProductId)}</select>
         <span style="font-size:11px;color:#94a3b8">×</span>
-        <input type="number" class="rto-factor" value="${e.factor||1}" min="0.01" step="0.01" onchange="rtoRecalc()" oninput="rtoRecalc()" style="width:58px;background:#161929;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:5px;font-size:11px"/>
+        <input type="number" class="inc-factor" value="${e.factor||1}" min="0.01" step="0.01" oninput="incRecalc()" style="width:58px;background:#161929;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:5px;font-size:11px"/>
       </div></div>`;
   }).join('');
-  const baseRows = (r.bonusItems||[]).map(bi => {
-    const p = S.products.find(x=>x.id===Number(bi.productId));
-    let specId = bi.specId || null;
-    if (!specId && p) { const act = activeSpecsFor(p, ord.clientId); if (act.length === 1) specId = act[0].id; }
-    return _rtoRowHtml(Number(ord.clientId), { productId: bi.productId, qty: bi.qty, specId, comment: bi.comment });
-  }).join('');
   const cli = S.clients.find(c => c.id === Number(ord.clientId));
+  const wantYes = st.state === 'counts' || closed;
+  const delOrd = closed && st.hi >= 0 ? r.history[st.hi] : null;
   document.getElementById('bonus-modal-body').innerHTML = `
-    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🎁 Bonificación en el pedido</div>
-    <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">${r.name||'Regla'} · ${cli?cli.name+' · ':''}${ord.quote?'Cot. '+ord.quote:'#'+ord.id} · ${(ord.date||'').split(',')[0]}</div>
-    ${(ord.bonusDeclined||[]).includes(ri)?'<div style="font-size:11px;color:#f87171;background:#3b1a1a;border-radius:7px;padding:6px 8px;margin-bottom:8px">🚫 En este pedido se rechazó la bonificación. Al guardar, sus unidades vuelven a contar para la meta.</div>':''}
-    <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">UNIDADES QUE CUENTAN PARA LA META POR EXCEPCIÓN</div>
-    ${exRows ? `<div style="font-size:10px;color:#64748b;margin-bottom:5px">Productos de este pedido que no están en la regla. Elige con cuál cuentan (solo en este pedido).</div>${exRows}` : '<div style="font-size:11px;color:#64748b;margin-bottom:6px">Todos los productos de este pedido ya cuentan para la regla.</div>'}
-    <div id="rto-status" style="font-size:11px;font-weight:700;margin:6px 0 10px"></div>
-    <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">PRODUCTOS A BONIFICAR EN ESTE PEDIDO <span style="font-weight:400;color:#64748b">(producto · cant. · precio)</span></div>
-    <div id="rto-rows">${baseRows}</div>
-    <button onclick="rtoAddRow()" style="width:100%;padding:7px;border-radius:8px;border:1px dashed #10b981;background:transparent;color:#10b981;font-size:12px;font-weight:700;cursor:pointer;margin-bottom:10px">➕ Agregar otro producto</button>
-    <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;background:#0d0f18;border:1px solid #2a3050;border-radius:8px;margin-bottom:10px">
-      <input type="checkbox" id="rto-goal" onchange="window._rto.touched=true" style="width:17px;height:17px;margin-top:1px;accent-color:#10b981"/>
-      <span style="font-size:12px;color:#f1f5f9">Cuenta como cumplimiento de meta <span style="color:#94a3b8">(reinicia el período). Desmárcalo si es una bonificación de excepción.</span></span>
-    </label>
+    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🔁 Pedido y bonificación</div>
+    <div style="font-size:11px;color:#94a3b8;margin-bottom:6px">${r.name||'Regla'} · ${cli?cli.name+' · ':''}${ord.quote?'Cot. '+ord.quote:'#'+ord.id} · ${(ord.date||'').split(',')[0]}</div>
+    <div style="margin-bottom:8px">${_incChip(st)}</div>
+    ${closed?`<div style="font-size:11px;color:#93c5fd;background:#10233b;border-radius:7px;padding:6px 8px;margin-bottom:8px">Este pedido ya se contó en una bonificación entregada${delOrd?' (pedido #'+delOrd.deliveredOid+')':''}. Si lo excluyes, se revierte esa bonificación cuando deje de cumplirse la meta.</div>`:''}
+    <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">¿ESTE PEDIDO CUENTA PARA LA META?</div>
+    <div style="display:flex;gap:8px;margin-bottom:10px">
+      <label style="flex:1;display:flex;align-items:center;gap:6px;padding:9px;background:#0d0f18;border:1px solid #2a3050;border-radius:8px;cursor:pointer;font-size:13px;color:#f1f5f9"><input type="radio" name="inc-count" value="1" ${wantYes?'checked':''} onchange="incRecalc()" style="accent-color:#10b981;width:17px;height:17px"/> Sí, cuenta</label>
+      <label style="flex:1;display:flex;align-items:center;gap:6px;padding:9px;background:#0d0f18;border:1px solid #2a3050;border-radius:8px;cursor:pointer;font-size:13px;color:#f1f5f9"><input type="radio" name="inc-count" value="0" ${!wantYes?'checked':''} onchange="incRecalc()" style="accent-color:#ef4444;width:17px;height:17px"/> No cuenta</label>
+    </div>
+    ${closed ? '' : `<div id="inc-ex-wrap"><div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">UNIDADES QUE CUENTAN POR EXCEPCIÓN</div>
+    ${exRows ? `<div style="font-size:10px;color:#64748b;margin-bottom:5px">Productos de este pedido que no están en la regla. Elige con cuál cuentan (solo en este pedido).</div>${exRows}` : '<div style="font-size:11px;color:#64748b;margin-bottom:6px">Todos los productos de este pedido ya cuentan para la regla.</div>'}</div>`}
+    <div id="inc-status" style="font-size:11px;margin:6px 0 10px"></div>
+    <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">BONIFICACIÓN DE EXCEPCIÓN EN ESTE PEDIDO <span style="font-weight:400;color:#64748b">(opcional · no toca la meta)</span></div>
+    <div id="inc-rows"></div>
+    <button onclick="incAddRow()" style="width:100%;padding:7px;border-radius:8px;border:1px dashed #10b981;background:transparent;color:#10b981;font-size:12px;font-weight:700;cursor:pointer;margin-bottom:10px">➕ Agregar producto</button>
     <div style="display:flex;gap:8px">
-      <button onclick="openBonusToOrder(${cid},${ri})" style="flex:1;padding:10px;border-radius:9px;border:1px solid #475569;background:transparent;color:#f1f5f9;font-weight:700;cursor:pointer;font-size:13px">← Atrás</button>
-      <button onclick="rtoSave()" style="flex:1;padding:10px;border-radius:9px;border:none;background:#10b981;color:#fff;font-weight:800;cursor:pointer;font-size:13px">✓ Guardar</button>
+      <button onclick="openIncludeOrder(${cid},${ri})" style="flex:1;padding:10px;border-radius:9px;border:1px solid #475569;background:transparent;color:#f1f5f9;font-weight:700;cursor:pointer;font-size:13px">← Atrás</button>
+      <button onclick="incSave()" style="flex:1;padding:10px;border-radius:9px;border:none;background:#10b981;color:#fff;font-weight:800;cursor:pointer;font-size:13px">✓ Guardar</button>
     </div>`;
-  window._rto.touched = false;
-  rtoRecalc();
+  incRecalc();
 }
 
-function _rtoDraft() {
+function _incDraft() {
   const out = [];
-  document.querySelectorAll('#bonus-modal-body .rto-ex').forEach(el => {
-    const as = Number(el.querySelector('.rto-as').value);
+  document.querySelectorAll('#bonus-modal-body .inc-ex').forEach(el => {
+    const as = Number(el.querySelector('.inc-as').value);
     if (!as) return;
-    out.push({ cid: window._rto.cid, ri: window._rto.ri, productId: Number(el.dataset.pid), asProductId: as, factor: Number(el.querySelector('.rto-factor').value) || 1 });
+    out.push({ cid: window._inc.cid, ri: window._inc.ri, productId: Number(el.dataset.pid), asProductId: as, factor: Number(el.querySelector('.inc-factor').value) || 1 });
   });
   return out;
 }
+function _incWantCount() { return document.querySelector('input[name="inc-count"]:checked')?.value === '1'; }
 
-// ¿La meta queda cumplida con las excepciones elegidas (y sin la marca de rechazado)?
-function rtoRecalc() {
-  const { cid, ri, oid } = window._rto || {};
-  const r = (S.bonuses?.[cid] || [])[ri]; const ord = S.orders.find(o => o.id === oid);
-  const el = document.getElementById('rto-status'); if (!r || !ord || !el) return;
-  const tmp = { ...ord, bonusDeclined: (ord.bonusDeclined||[]).filter(x => x !== ri),
-    bonusCountAs: (ord.bonusCountAs||[]).filter(e => !(Number(e.cid)===cid && Number(e.ri)===ri)).concat(_rtoDraft()) };
-  const saved = S.orders;
-  let complete = false;
-  try { S.orders = saved.map(o => o.id === ord.id ? tmp : o); complete = isBonusComplete(cid, r); } finally { S.orders = saved; }
-  el.innerHTML = complete ? '<span style="color:#10b981">✅ Con estas unidades la meta queda cumplida</span>' : '<span style="color:#f59e0b">⏳ Con estas unidades la meta aún no se cumple</span>';
-  const chk = document.getElementById('rto-goal');
-  if (chk && !window._rto.touched) chk.checked = complete;
+// Marca/desmarca el pedido en un objeto (copia o real) según la decisión
+function _incApplyFlags(o, cid, ri, want, draft) {
+  const r = _bonusRule(cid, ri); const hl = (r.history||[]).length;
+  const mine = e => Number(e.cid)===cid && Number(e.ri)===ri;
+  o.bonusIncluded = (o.bonusIncluded||[]).filter(e => !mine(e));
+  o.bonusDeclined = (o.bonusDeclined||[]).filter(x => x !== ri);
+  if (want) o.bonusIncluded.push({ cid, ri, resets: hl }); else o.bonusDeclined.push(ri);
+  o.bonusCountAs = (o.bonusCountAs||[]).filter(e => !mine(e)).concat(want ? draft : []);
+  ['bonusIncluded','bonusDeclined','bonusCountAs'].forEach(k => { if (!o[k].length) delete o[k]; });
+  return o;
 }
 
-function rtoAddRow() {
-  const ord = S.orders.find(o => o.id === window._rto.oid); if (!ord) return;
-  const first = S.products[0]; if (!first) return;
-  const wrap = document.getElementById('rto-rows');
+// Vista previa: cómo queda el acumulado con la decisión actual
+function incRecalc() {
+  const { cid, ri, oid } = window._inc || {};
+  const r = _bonusRule(cid, ri); const ord = S.orders.find(o => o.id === oid);
+  const el = document.getElementById('inc-status'); if (!r || !ord || !el) return;
+  const st = bonusOrderState(cid, ri, ord);
+  const exWrap = document.getElementById('inc-ex-wrap');
+  const want = _incWantCount();
+  if (exWrap) exWrap.style.display = want ? '' : 'none';
+  if (st.state === 'closed') { el.innerHTML = ''; return; }
+  const tmp = _incApplyFlags(Object.assign({}, ord), cid, ri, want, want ? _incDraft() : []);
+  const saved = S.orders; let prog;
+  try { S.orders = saved.map(o => o.id === ord.id ? tmp : o); prog = calcBonusProgress(cid, r); } finally { S.orders = saved; }
+  const rows = prog.filter(p => p.threshold && !p.isDetail);
+  const complete = rows.length && rows.every(p => (p.app + p.manual) >= p.threshold);
+  el.innerHTML = `<div style="background:#0d0f18;border-radius:7px;padding:6px 8px;color:#94a3b8">Acumulado con este cambio: ${rows.map(p=>`${p.label}: <strong style="color:#f1f5f9">${p.app+p.manual}/${p.threshold}</strong>`).join(' · ')}</div>
+    <div style="margin-top:4px;font-weight:700;color:${complete?'#10b981':'#f59e0b'}">${complete?'✅ La meta queda cumplida: saldrá el aviso de bonificación al guardar':'⏳ Aún no cumple la meta: solo se suma al acumulado'}</div>`;
+}
+
+function incAddRow() {
+  const ord = S.orders.find(o => o.id === window._inc.oid); if (!ord || !S.products[0]) return;
   const d = document.createElement('div');
-  d.innerHTML = _rtoRowHtml(Number(ord.clientId), { productId: first.id, qty: 1, specId: null });
-  wrap.appendChild(d.firstElementChild);
+  d.innerHTML = _incRowHtml(Number(ord.clientId), { productId: S.products[0].id, qty: 1, specId: null });
+  document.getElementById('inc-rows').appendChild(d.firstElementChild);
 }
 
-function rtoSave() {
-  const { cid, ri, oid } = window._rto || {};
-  const r = (S.bonuses?.[cid] || [])[ri]; const ord = S.orders.find(o => o.id === oid);
+function incSave() {
+  const { cid, ri, oid } = window._inc || {};
+  const r = _bonusRule(cid, ri); const ord = S.orders.find(o => o.id === oid);
   if (!r || !ord) return;
-  const rows = [...document.querySelectorAll('#rto-rows .rto-row')];
-  const goal = !!document.getElementById('rto-goal')?.checked;
+  const st = bonusOrderState(cid, ri, ord);
+  const want = _incWantCount();
+  const rows = [...document.querySelectorAll('#inc-rows .inc-row')];
   const sinEspec = rows.filter(row => !row.querySelector('.ba-spec')?.value);
   if (sinEspec.length) {
     const nombres = sinEspec.map(row => { const pp = S.products.find(x=>x.id===Number(row.querySelector('.ba-pid')?.value)); return pp ? pp.name : ''; }).join(', ');
     toast('Elige la especificación de: ' + nombres, '#f59e0b'); return;
   }
-  if (goal && !rows.length) { toast('Agrega al menos un producto a bonificar', '#f59e0b'); return; }
-  const draft = _rtoDraft();
-  // 1) Excepciones de conteo (reemplazan las anteriores de esta regla en este pedido)
-  ord.bonusCountAs = (ord.bonusCountAs||[]).filter(e => !(Number(e.cid)===cid && Number(e.ri)===ri)).concat(draft);
-  if (!ord.bonusCountAs.length) delete ord.bonusCountAs;
-  // 2) Si estaba rechazada, vuelve a contar
-  if ((draft.length || goal) && (ord.bonusDeclined||[]).includes(ri)) {
-    ord.bonusDeclined = ord.bonusDeclined.filter(x => x !== ri);
-    if (!ord.bonusDeclined.length) delete ord.bonusDeclined;
+  // Excluir un pedido que ya está en una entrega: ¿se revierte esa bonificación?
+  if (st.state === 'closed' && !want) {
+    const hi = st.hi;
+    const needsReverse = hi >= 0 && !bonusPeriodStillComplete(cid, ri, hi, ord.id);
+    if (needsReverse) {
+      const h = r.history[hi]; const dOrd = S.orders.find(o => o.id === Number(h.deliveredOid));
+      const lines = dOrd ? (dOrd.bonusLines||[]).filter(l => Number(l.fromRuleId) === ri).map(l => { const p = S.products.find(x=>x.id===Number(l.productId)); return (p?p.name:'?') + ' ×' + l.qty; }).join(', ') : '';
+      askConfirm('Excluir este pedido reversará la bonificación',
+        `La bonificación entregada en el pedido ${dOrd ? (dOrd.quote ? 'Cot. '+dOrd.quote : '#'+dOrd.id) : '#'+h.deliveredOid}${lines ? ' ('+lines+')' : ''} se quitará y la regla volverá al período anterior. Si ya la entregaste al cliente, recuérdalo.`,
+        () => incDo(true, hi), 'Sí, reversar', '#ef4444', '⚠️');
+      return;
+    }
+    askConfirm('¿Excluir este pedido?', 'Ya estaba en una entrega, pero esa entrega sigue cumpliendo la meta sin él. Se descontará del acumulado.', () => incDo(false, hi), 'Excluir', '#f59e0b', '🔁');
+    return;
   }
-  // 3) Productos a bonificar
-  const delivered = [];
-  if (!ord.bonusLines) ord.bonusLines = [];
-  rows.forEach(row => {
-    const pid = Number(row.querySelector('.ba-pid').value);
-    const qty = Number(row.querySelector('.ba-qty').value) || 1;
-    const prRaw = row.querySelector('.ba-price').value;
-    const pr = prRaw !== '' ? Number(prRaw) : cliPrice(Number(ord.clientId), pid, S.products.find(x=>x.id===pid)?.basePrice||0);
-    const comment = row.querySelector('.ba-comment').value.trim();
-    const p = S.products.find(x=>x.id===pid);
-    const specId = Number(row.querySelector('.ba-spec').value);
-    const spec = p ? (ensureProductSpecs(p), p.specs.find(s => String(s.id)===String(specId))) : null;
-    const line = { productId: pid, qty, price: pr, ruleName: comment || r.name || '' };
-    if (goal) line.fromRuleId = ri; else line.exceptional = true;
-    if (spec) { line.specId = spec.id; line.specLabel = spec.label; line.specWeightKg = spec.weightKg; line.specUnitSize = spec.unitSize; }
-    ord.bonusLines.push(line);
-    delivered.push({ productId: pid, qty, price: pr });
-  });
-  if (!ord.bonusLines.length) delete ord.bonusLines;
-  // 4) Cumplimiento de meta: reinicia el período
-  if (goal) {
-    resetBonusRule(r, ord.id, ord.date);
-    if (r.history && r.history.length) r.history[r.history.length - 1].deliveredItems = delivered;
+  incDo(false, -1);
+}
+
+function incDo(reverse, hi) {
+  const { cid, ri, oid } = window._inc || {};
+  const r = _bonusRule(cid, ri); const ord = S.orders.find(o => o.id === oid);
+  if (!r || !ord) return;
+  const st = bonusOrderState(cid, ri, ord);
+  const want = _incWantCount();
+  const rows = [...document.querySelectorAll('#inc-rows .inc-row')];
+  const draft = _incDraft();
+  let revMsg = '';
+  if (reverse && hi >= 0) {
+    const res = bonusReverseDelivery(cid, ri, hi);
+    revMsg = res.removed.length ? ' · bonificación revertida' + (res.ord && !(res.ord.items||[]).length ? ' (el pedido #' + res.ord.id + ' quedó sin productos: bórralo si ya no se necesita)' : '') : ' · entrega revertida';
+  } else if (st.state === 'closed' && !want && hi >= 0) {
+    // La entrega se mantiene: solo se descuenta el pedido
+  }
+  if (st.state !== 'closed' || !want) {
+    const flagWant = st.state === 'closed' ? false : want;
+    // Un pedido que ya está en una entrega y se mantiene no cambia sus marcas
+    if (!(st.state === 'closed' && want)) _incApplyFlags(ord, cid, ri, flagWant, flagWant ? draft : []);
+  }
+  // Bonificación de excepción (no toca la meta)
+  if (rows.length) {
+    if (!ord.bonusLines) ord.bonusLines = [];
+    rows.forEach(row => {
+      const pid = Number(row.querySelector('.ba-pid').value);
+      const qty = Number(row.querySelector('.ba-qty').value) || 1;
+      const prRaw = row.querySelector('.ba-price').value;
+      const pr = prRaw !== '' ? Number(prRaw) : cliPrice(Number(ord.clientId), pid, S.products.find(x=>x.id===pid)?.basePrice||0);
+      const comment = row.querySelector('.ba-comment').value.trim();
+      const p = S.products.find(x=>x.id===pid);
+      const specId = Number(row.querySelector('.ba-spec').value);
+      const spec = p ? (ensureProductSpecs(p), p.specs.find(s => String(s.id)===String(specId))) : null;
+      const line = { productId: pid, qty, price: pr, ruleName: comment || r.name || '', exceptional: true };
+      if (spec) { line.specId = spec.id; line.specLabel = spec.label; line.specWeightKg = spec.weightKg; line.specUnitSize = spec.unitSize; }
+      ord.bonusLines.push(line);
+    });
   }
   save();
   closeBonusModal();
-  toast(goal ? '🎁 Bonificación agregada — nuevo período iniciado' : (rows.length ? '🎁 Bonificación de excepción agregada' : '✅ Excepción guardada'), '#10b981');
   if (!window._cliOpen) window._cliOpen = {};
   window._cliOpen[cid] = true;
-  try { renderClients(); } catch(e) {}
-  try { if (typeof renderList === 'function') renderList(); } catch(e) {}
+  const refresh = () => { try { renderClients(); } catch(e) {} try { if (typeof renderList === 'function') renderList(); } catch(e) {} };
+  // Si se incluyó y con eso se cumple la meta: aviso normal de bonificación (y reinicio al aceptar)
+  let alerted = false;
+  if (want && st.state !== 'closed') alerted = checkBonusAlert(cid, ord.id, refresh, ord);
+  if (!alerted) {
+    const msg = st.state === 'closed' && !want ? '🔁 Pedido excluido' + revMsg
+      : want && st.state !== 'counts' && st.state !== 'closed' ? '🔁 Pedido incluido — solo se suma al acumulado'
+      : want ? '✅ Cambios guardados' : '🔁 Pedido excluido del conteo';
+    toast(msg, '#10b981');
+    refresh();
+  }
 }
