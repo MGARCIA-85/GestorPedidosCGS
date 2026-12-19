@@ -16,14 +16,19 @@ function calcBonusProgress(cid, r, extraOrd, opt) {
   // Excepciones: en un pedido concreto, un producto que NO está en la regla puede "contar como"
   // otro producto de la regla (con un factor). Se guarda en el pedido: o.bonusCountAs
   const ruleItems = o => {
-    const base = o.items || [];
+    const exl = new Set((o.bonusExclLines || []).filter(e => ruleIdx >= 0 && Number(e.cid) === Number(cid) && Number(e.ri) === ruleIdx).map(e => Number(e.li)));
+    const all = o.items || [];
+    const base = exl.size ? all.filter((it, i) => !exl.has(i)) : all;
     const ex = (o.bonusCountAs || []).filter(e => ruleIdx >= 0 && Number(e.cid) === Number(cid) && Number(e.ri) === ruleIdx);
     if (!ex.length) return base;
     const extra = [];
-    base.forEach(it => ex.forEach(e => {
-      if (Number(it.productId || it.pid) === Number(e.productId))
-        extra.push({ productId: Number(e.asProductId), pid: Number(e.asProductId), qty: Number(it.qty) * (Number(e.factor) || 1), _virtual: true });
-    }));
+    all.forEach((it, i) => {
+      if (exl.has(i)) return;
+      ex.forEach(e => {
+        const hit = (e.li != null) ? Number(e.li) === i : Number(it.productId || it.pid) === Number(e.productId);
+        if (hit) extra.push({ productId: Number(e.asProductId), pid: Number(e.asProductId), qty: Number(it.qty) * (Number(e.factor) || 1), _virtual: true });
+      });
+    });
     return base.concat(extra);
   };
 
@@ -2146,7 +2151,7 @@ function bonusResetPoint(cid, ri, ord) {
 }
 
 // ¿La entrega número hi sigue cumpliendo la meta si se excluye el pedido excludeOid?
-function bonusPeriodStillComplete(cid, ri, hi, excludeOid) {
+function bonusPeriodStillComplete(cid, ri, hi, excludeOid, modOrd) {
   const r = _bonusRule(cid, ri); const h = r && r.history && r.history[hi];
   if (!h) return true;
   const prev = hi > 0 ? r.history[hi-1] : null;
@@ -2156,7 +2161,7 @@ function bonusPeriodStillComplete(cid, ri, hi, excludeOid) {
   const saved = S.orders;
   try {
     S.orders = saved.filter(o => o.id <= _hUp(h) || o.id === excludeOid)
-      .map(o => o.id === excludeOid ? Object.assign({}, o, { bonusDeclined: [...(o.bonusDeclined||[]), ri] }) : o);
+      .map(o => o.id === excludeOid ? (modOrd || Object.assign({}, o, { bonusDeclined: [...(o.bonusDeclined||[]), ri] })) : o);
     return calcBonusProgress(cid, rr, null, { ruleIdx: ri, histLen: hi }).every(p => p.app >= p.threshold);
   } finally { S.orders = saved; }
 }
@@ -2192,11 +2197,14 @@ function _incOrderLabel(o) {
   return items.length > 70 ? items.slice(0,67) + '…' : items;
 }
 // ¿El pedido tiene productos que realmente suman a la meta de la regla?
+function _exclSet(o, cid, ri) { return new Set((o.bonusExclLines||[]).filter(e => Number(e.cid)===Number(cid) && Number(e.ri)===Number(ri)).map(e => Number(e.li))); }
 function _incOrderContributes(cid, ri, o) {
   const r = _bonusRule(cid, ri); if (!r) return false;
   const counted = bonusRuleCountProducts(r);
+  const exl = _exclSet(o, cid, ri);
   const ex = (o.bonusCountAs||[]).filter(e => Number(e.cid)===Number(cid) && Number(e.ri)===Number(ri));
-  return (o.items||[]).some(it => { const pid = Number(it.productId||it.pid); return counted.includes(pid) || ex.some(e => Number(e.productId)===pid); });
+  return (o.items||[]).some((it, i) => { if (exl.has(i)) return false; const pid = Number(it.productId||it.pid);
+    return counted.includes(pid) || ex.some(e => e.li != null ? Number(e.li)===i : Number(e.productId)===pid); });
 }
 function _incChip(st, contributes) {
   if (st.state === 'counts' && contributes === false) return '';   // no suma a la meta: sin etiqueta
@@ -2259,7 +2267,7 @@ function _incRowHtml(ordCid, bi) {
   </div>`;
 }
 
-// Paso 2: un pedido
+// Paso 2: un pedido, línea por línea
 function incPick(oid) {
   const { cid, ri } = window._inc || {};
   const r = _bonusRule(cid, ri);
@@ -2269,15 +2277,23 @@ function incPick(oid) {
   const st = bonusOrderState(cid, ri, ord);
   const closed = st.state === 'closed';
   const counted = bonusRuleCountProducts(r);
-  const grouped = {};
-  (ord.items||[]).forEach(it => { const pid = Number(it.productId||it.pid); grouped[pid] = (grouped[pid]||0) + Number(it.qty); });
-  const outside = Object.keys(grouped).map(Number).filter(pid => !counted.includes(pid));
+  const exl = _exclSet(ord, cid, ri);
   const prev = (ord.bonusCountAs||[]).filter(e => Number(e.cid)===cid && Number(e.ri)===ri);
+  const isNow = st.state === 'counts' || closed;
   const asOpts = sel => `<option value="">No cuenta</option>` + counted.map(pid => { const p = S.products.find(x=>x.id===pid); return `<option value="${pid}" ${Number(sel)===pid?'selected':''}>Cuenta como: ${p?p.name:pid}</option>`; }).join('');
-  const exRows = outside.map(pid => {
-    const p = S.products.find(x=>x.id===pid); const e = prev.find(x => Number(x.productId)===pid) || {};
-    return `<div class="inc-ex" data-pid="${pid}" style="background:#0d0f18;border:1px solid #2a3050;border-radius:8px;padding:6px;margin-bottom:5px">
-      <div style="font-size:12px;color:#f1f5f9;margin-bottom:4px"><strong>${p?p.name:pid}</strong> <span style="color:#94a3b8">· ${grouped[pid]} en este pedido</span></div>
+  const rowsHtml = (ord.items||[]).map((it, i) => {
+    const pid = Number(it.productId||it.pid); const p = S.products.find(x=>x.id===pid);
+    const spec = it.specLabel ? ' · ' + it.specLabel : '';
+    const title = `<strong>${p?p.name:pid}</strong>${spec} <span style="color:#94a3b8">· ${it.qty}</span>`;
+    if (counted.includes(pid)) {
+      return `<label style="display:flex;align-items:center;gap:8px;background:#0d0f18;border:1px solid #2a3050;border-radius:8px;padding:8px;margin-bottom:5px;cursor:pointer;font-size:12px;color:#f1f5f9">
+        <input type="checkbox" class="inc-line" data-li="${i}" ${isNow && !exl.has(i) ? 'checked' : ''} onchange="incRecalc()" style="accent-color:#10b981;width:18px;height:18px;flex-shrink:0"/>
+        <span style="flex:1;min-width:0">${title}</span></label>`;
+    }
+    if (closed) return `<div style="background:#0d0f18;border:1px solid #1e2540;border-radius:8px;padding:8px;margin-bottom:5px;font-size:12px;color:#64748b">${title} · no es de la regla</div>`;
+    const e = prev.find(x => x.li != null ? Number(x.li)===i : Number(x.productId)===pid) || {};
+    return `<div class="inc-ex" data-li="${i}" data-pid="${pid}" style="background:#0d0f18;border:1px solid #2a3050;border-radius:8px;padding:6px;margin-bottom:5px">
+      <div style="font-size:12px;color:#f1f5f9;margin-bottom:4px">${title} <span style="color:#64748b">· no es de la regla</span></div>
       <div style="display:flex;gap:5px;align-items:center">
         <select class="inc-as" onchange="incRecalc()" style="flex:1;min-width:0;background:#161929;color:#f1f5f9;border:1px solid #2a3050;border-radius:6px;padding:5px;font-size:11px">${asOpts(e.asProductId)}</select>
         <span style="font-size:11px;color:#94a3b8">×</span>
@@ -2285,20 +2301,17 @@ function incPick(oid) {
       </div></div>`;
   }).join('');
   const cli = S.clients.find(c => c.id === Number(ord.clientId));
-  const wantYes = st.state === 'counts' || closed;
   const delOrd = closed && st.hi >= 0 ? r.history[st.hi] : null;
   document.getElementById('bonus-modal-body').innerHTML = `
-    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🔁 Pedido y bonificación</div>
+    <div style="font-size:14px;font-weight:800;color:#fbbf24;margin-bottom:2px">🔁 Líneas del pedido</div>
     <div style="font-size:11px;color:#94a3b8;margin-bottom:6px">${r.name||'Regla'} · ${cli?cli.name+' · ':''}${ord.quote?'Cot. '+ord.quote:'#'+ord.id} · ${(ord.date||'').split(',')[0]}</div>
     <div style="margin-bottom:8px">${_incChip(st, _incOrderContributes(cid, ri, ord))}</div>
-    ${closed?`<div style="font-size:11px;color:#93c5fd;background:#10233b;border-radius:7px;padding:6px 8px;margin-bottom:8px">Este pedido ya se contó en una bonificación entregada${delOrd?' (pedido #'+delOrd.deliveredOid+')':''}. Si lo excluyes, se revierte esa bonificación cuando deje de cumplirse la meta.</div>`:''}
-    <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">¿ESTE PEDIDO CUENTA PARA LA META?</div>
-    <div style="display:flex;gap:8px;margin-bottom:10px">
-      <label style="flex:1;display:flex;align-items:center;gap:6px;padding:9px;background:#0d0f18;border:1px solid #2a3050;border-radius:8px;cursor:pointer;font-size:13px;color:#f1f5f9"><input type="radio" name="inc-count" value="1" ${wantYes?'checked':''} onchange="incRecalc()" style="accent-color:#10b981;width:17px;height:17px"/> Sí, cuenta</label>
-      <label style="flex:1;display:flex;align-items:center;gap:6px;padding:9px;background:#0d0f18;border:1px solid #2a3050;border-radius:8px;cursor:pointer;font-size:13px;color:#f1f5f9"><input type="radio" name="inc-count" value="0" ${!wantYes?'checked':''} onchange="incRecalc()" style="accent-color:#ef4444;width:17px;height:17px"/> No cuenta</label>
+    ${closed?`<div style="font-size:11px;color:#93c5fd;background:#10233b;border-radius:7px;padding:6px 8px;margin-bottom:8px">Este pedido ya se contó en una bonificación entregada${delOrd?' (pedido #'+delOrd.deliveredOid+')':''}. Si desmarcas líneas y la meta deja de cumplirse, esa bonificación se revierte.</div>`:''}
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+      <div style="font-size:11px;color:#94a3b8;font-weight:700">MARCA LAS LÍNEAS QUE CUENTAN PARA LA META</div>
+      <button onclick="incToggleAll()" style="background:none;border:1px solid #475569;border-radius:6px;color:#cbd5e1;font-size:10px;padding:3px 7px;cursor:pointer">Marcar / desmarcar todas</button>
     </div>
-    ${closed ? '' : `<div id="inc-ex-wrap"><div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">UNIDADES QUE CUENTAN POR EXCEPCIÓN</div>
-    ${exRows ? `<div style="font-size:10px;color:#64748b;margin-bottom:5px">Productos de este pedido que no están en la regla. Elige con cuál cuentan (solo en este pedido).</div>${exRows}` : '<div style="font-size:11px;color:#64748b;margin-bottom:6px">Todos los productos de este pedido ya cuentan para la regla.</div>'}</div>`}
+    ${rowsHtml}
     <div id="inc-status" style="font-size:11px;margin:6px 0 10px"></div>
     <div style="font-size:11px;color:#94a3b8;font-weight:700;margin-bottom:4px">BONIFICACIÓN DE EXCEPCIÓN EN ESTE PEDIDO <span style="font-weight:400;color:#64748b">(opcional · no toca la meta)</span></div>
     <div id="inc-rows"></div>
@@ -2310,26 +2323,46 @@ function incPick(oid) {
   incRecalc();
 }
 
+function incToggleAll() {
+  const boxes = [...document.querySelectorAll('#bonus-modal-body .inc-line')];
+  const allOn = boxes.every(b => b.checked);
+  boxes.forEach(b => { b.checked = !allOn; });
+  incRecalc();
+}
+
 function _incDraft() {
   const out = [];
   document.querySelectorAll('#bonus-modal-body .inc-ex').forEach(el => {
     const as = Number(el.querySelector('.inc-as').value);
     if (!as) return;
-    out.push({ cid: window._inc.cid, ri: window._inc.ri, productId: Number(el.dataset.pid), asProductId: as, factor: Number(el.querySelector('.inc-factor').value) || 1 });
+    out.push({ cid: window._inc.cid, ri: window._inc.ri, li: Number(el.dataset.li), productId: Number(el.dataset.pid), asProductId: as, factor: Number(el.querySelector('.inc-factor').value) || 1 });
   });
   return out;
 }
-function _incWantCount() { return document.querySelector('input[name="inc-count"]:checked')?.value === '1'; }
+// Líneas de la regla que quedaron desmarcadas
+function _incExcl() { return [...document.querySelectorAll('#bonus-modal-body .inc-line')].filter(b => !b.checked).map(b => Number(b.dataset.li)); }
+// El pedido cuenta si queda alguna línea marcada o alguna excepción
+function _incWantCount() {
+  if ([...document.querySelectorAll('#bonus-modal-body .inc-line')].some(b => b.checked)) return true;
+  if (document.querySelector('#bonus-modal-body .inc-ex')) return _incDraft().length > 0;
+  // Pedido ya entregado: las excepciones no se editan, cuentan las que ya tenía
+  const { cid, ri, oid } = window._inc || {}; const o = S.orders.find(x => x.id === oid);
+  return !!(o && (o.bonusCountAs||[]).some(e => Number(e.cid)===cid && Number(e.ri)===ri));
+}
 
-// Marca/desmarca el pedido en un objeto (copia o real) según la decisión
-function _incApplyFlags(o, cid, ri, want, draft) {
+// Marca/desmarca el pedido (o una copia) según la decisión. closed = el pedido está en una entrega ya hecha
+function _incApplyFlags(o, cid, ri, want, draft, excl, closed) {
   const r = _bonusRule(cid, ri); const hl = (r.history||[]).length;
   const mine = e => Number(e.cid)===cid && Number(e.ri)===ri;
-  o.bonusIncluded = (o.bonusIncluded||[]).filter(e => !mine(e));
   o.bonusDeclined = (o.bonusDeclined||[]).filter(x => x !== ri);
-  if (want) o.bonusIncluded.push({ cid, ri, resets: hl }); else o.bonusDeclined.push(ri);
-  o.bonusCountAs = (o.bonusCountAs||[]).filter(e => !mine(e)).concat(want ? draft : []);
-  ['bonusIncluded','bonusDeclined','bonusCountAs'].forEach(k => { if (!o[k].length) delete o[k]; });
+  o.bonusExclLines = (o.bonusExclLines||[]).filter(e => !mine(e));
+  if (!(closed && want)) {
+    o.bonusIncluded = (o.bonusIncluded||[]).filter(e => !mine(e));
+    if (want) o.bonusIncluded.push({ cid, ri, resets: hl }); else o.bonusDeclined.push(ri);
+    o.bonusCountAs = (o.bonusCountAs||[]).filter(e => !mine(e)).concat(want ? draft : []);
+  }
+  if (want) (excl||[]).forEach(li => o.bonusExclLines.push({ cid, ri, li }));
+  ['bonusIncluded','bonusDeclined','bonusCountAs','bonusExclLines'].forEach(k => { if (o[k] && !o[k].length) delete o[k]; });
   return o;
 }
 
@@ -2339,11 +2372,17 @@ function incRecalc() {
   const r = _bonusRule(cid, ri); const ord = S.orders.find(o => o.id === oid);
   const el = document.getElementById('inc-status'); if (!r || !ord || !el) return;
   const st = bonusOrderState(cid, ri, ord);
-  const exWrap = document.getElementById('inc-ex-wrap');
   const want = _incWantCount();
-  if (exWrap) exWrap.style.display = want ? '' : 'none';
-  if (st.state === 'closed') { el.innerHTML = ''; return; }
-  const tmp = _incApplyFlags(Object.assign({}, ord), cid, ri, want, want ? _incDraft() : []);
+  const closed = st.state === 'closed';
+  const tmp = _incApplyFlags(Object.assign({}, ord), cid, ri, want, closed ? [] : _incDraft(), _incExcl(), closed);
+  if (closed) {
+    const same = !want ? false : (() => { const a = _exclSet(ord, cid, ri), b = new Set(_incExcl()); return a.size === b.size && [...a].every(x => b.has(x)); })();
+    if (same) { el.innerHTML = ''; return; }
+    const ok = st.hi >= 0 ? bonusPeriodStillComplete(cid, ri, st.hi, ord.id, tmp) : true;
+    el.innerHTML = ok ? `<div style="color:#f59e0b;font-weight:700">Se descontará del acumulado. La bonificación entregada se mantiene.</div>`
+                      : `<div style="color:#ef4444;font-weight:700">⚠️ Con este cambio ya no se cumple la meta: se reversará la bonificación entregada.</div>`;
+    return;
+  }
   const saved = S.orders; let prog;
   try { S.orders = saved.map(o => o.id === ord.id ? tmp : o); prog = calcBonusProgress(cid, r); } finally { S.orders = saved; }
   const rows = prog.filter(p => p.threshold && !p.isDetail);
@@ -2371,19 +2410,24 @@ function incSave() {
     const nombres = sinEspec.map(row => { const pp = S.products.find(x=>x.id===Number(row.querySelector('.ba-pid')?.value)); return pp ? pp.name : ''; }).join(', ');
     toast('Elige la especificación de: ' + nombres, '#f59e0b'); return;
   }
-  // Excluir un pedido que ya está en una entrega: ¿se revierte esa bonificación?
-  if (st.state === 'closed' && !want) {
+  if (!want && (st.state === 'outside' || st.state === 'declined')) { toast('Sin cambios', '#64748b'); closeBonusModal(); return; }
+  // Pedido que ya está en una entrega: ¿se revierte la bonificación?
+  if (st.state === 'closed') {
+    const exlNow = _exclSet(ord, cid, ri), exlNew = new Set(_incExcl());
+    const same = want && exlNow.size === exlNew.size && [...exlNow].every(x => exlNew.has(x));
+    if (same) { toast('Sin cambios', '#64748b'); closeBonusModal(); return; }
     const hi = st.hi;
-    const needsReverse = hi >= 0 && !bonusPeriodStillComplete(cid, ri, hi, ord.id);
+    const tmp = _incApplyFlags(Object.assign({}, ord), cid, ri, want, [], _incExcl(), true);
+    const needsReverse = hi >= 0 && !bonusPeriodStillComplete(cid, ri, hi, ord.id, tmp);
     if (needsReverse) {
       const h = r.history[hi]; const dOrd = S.orders.find(o => o.id === Number(h.deliveredOid));
       const lines = dOrd ? (dOrd.bonusLines||[]).filter(l => Number(l.fromRuleId) === ri).map(l => { const p = S.products.find(x=>x.id===Number(l.productId)); return (p?p.name:'?') + ' ×' + l.qty; }).join(', ') : '';
-      askConfirm('Excluir este pedido reversará la bonificación',
+      askConfirm('Este cambio reversará la bonificación',
         `La bonificación entregada en el pedido ${dOrd ? (dOrd.quote ? 'Cot. '+dOrd.quote : '#'+dOrd.id) : '#'+h.deliveredOid}${lines ? ' ('+lines+')' : ''} se quitará y la regla volverá al período anterior. Si ya la entregaste al cliente, recuérdalo.`,
         () => incDo(true, hi), 'Sí, reversar', '#ef4444', '⚠️');
       return;
     }
-    askConfirm('¿Excluir este pedido?', 'Ya estaba en una entrega, pero esa entrega sigue cumpliendo la meta sin él. Se descontará del acumulado.', () => incDo(false, hi), 'Excluir', '#f59e0b', '🔁');
+    askConfirm('¿Aplicar el cambio?', 'Ese pedido ya estaba en una entrega, pero la entrega sigue cumpliendo la meta sin esas líneas. Se descontará del acumulado.', () => incDo(false, hi), 'Aplicar', '#f59e0b', '🔁');
     return;
   }
   incDo(false, -1);
@@ -2404,11 +2448,7 @@ function incDo(reverse, hi) {
   } else if (st.state === 'closed' && !want && hi >= 0) {
     // La entrega se mantiene: solo se descuenta el pedido
   }
-  if (st.state !== 'closed' || !want) {
-    const flagWant = st.state === 'closed' ? false : want;
-    // Un pedido que ya está en una entrega y se mantiene no cambia sus marcas
-    if (!(st.state === 'closed' && want)) _incApplyFlags(ord, cid, ri, flagWant, flagWant ? draft : []);
-  }
+  _incApplyFlags(ord, cid, ri, want, st.state === 'closed' ? [] : draft, _incExcl(), st.state === 'closed');
   // Bonificación de excepción (no toca la meta)
   if (rows.length) {
     if (!ord.bonusLines) ord.bonusLines = [];
@@ -2435,7 +2475,7 @@ function incDo(reverse, hi) {
   let alerted = false;
   if (want && st.state !== 'closed') alerted = checkBonusAlert(cid, ord.id, refresh, ord);
   if (!alerted) {
-    const msg = st.state === 'closed' && !want ? '🔁 Pedido excluido' + revMsg
+    const msg = st.state === 'closed' && reverse ? '🔁 Cambio aplicado' + revMsg : st.state === 'closed' && !want ? '🔁 Pedido excluido' + revMsg
       : want && st.state !== 'counts' && st.state !== 'closed' ? '🔁 Pedido incluido — solo se suma al acumulado'
       : want ? '✅ Cambios guardados' : '🔁 Pedido excluido del conteo';
     toast(msg, '#10b981');
